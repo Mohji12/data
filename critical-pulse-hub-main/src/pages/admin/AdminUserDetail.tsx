@@ -8,6 +8,23 @@ import { ArrowLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import { useMemo, useState } from 'react';
 
+const PAID_MONTH_PRESETS = [
+  { months: 1, days: 30 },
+  { months: 2, days: 60 },
+  { months: 3, days: 90 },
+  { months: 6, days: 180 },
+] as const;
+
+function extensionDaysUntilDate(isoLocal: string): number {
+  const raw = (isoLocal || '').trim();
+  if (!raw) return 0;
+  const end = new Date(raw);
+  if (Number.isNaN(end.getTime())) return 0;
+  const now = new Date();
+  if (end <= now) return 0;
+  return Math.max(1, Math.ceil((end.getTime() - now.getTime()) / 86_400_000));
+}
+
 type UserDetailResponse = {
   user: Record<string, unknown>;
   recent_payments: Array<Record<string, unknown>>;
@@ -88,6 +105,31 @@ const GRANT_FEATURE_LABELS: Record<string, string> = {
   all: 'Full access',
 };
 
+type ExtensionQuote = {
+  id: number;
+  features: string[];
+  feature_labels: string[];
+  extension_days: number;
+  calculated_amount_inr?: number;
+  amount_inr: number;
+  pricing_mode: string;
+  status: string;
+  access_end_at?: string | null;
+  access_preview_until?: string | null;
+  note?: string | null;
+  created_at?: string | null;
+  paid_at?: string | null;
+};
+
+type QuotePricing = {
+  amount_inr: number;
+  calculated_amount_inr: number;
+  gross_amount: number;
+  gst_amount: number;
+  gst_percentage: number;
+  extension_days: number;
+};
+
 type UserUsageResponse = {
   user_id: number;
   videos_watched: number;
@@ -131,9 +173,22 @@ export default function AdminUserDetail() {
   const [offlineNote, setOfflineNote] = useState('');
   const [videoFilter, setVideoFilter] = useState<'all' | 'watched'>('all');
   const [examFilter, setExamFilter] = useState<'all' | 'completed'>('all');
-  const [grantFeatures, setGrantFeatures] = useState<string[]>([]);
+  const [grantMode, setGrantMode] = useState<'free' | 'paid'>('paid');
+  const [grantFeatures, setGrantFeatures] = useState<string[]>(['all']);
   const [grantEnd, setGrantEnd] = useState('');
   const [grantNote, setGrantNote] = useState('');
+  const [quoteDurationMode, setQuoteDurationMode] = useState<'days' | 'until'>('days');
+  const [quoteDays, setQuoteDays] = useState(15);
+  const [quoteAccessUntil, setQuoteAccessUntil] = useState('');
+  const [quoteAmountOverride, setQuoteAmountOverride] = useState('');
+
+  const effectiveQuoteDays =
+    grantMode === 'paid' && quoteDurationMode === 'until'
+      ? extensionDaysUntilDate(quoteAccessUntil)
+      : quoteDays;
+
+  const manualQuoteAmount = quoteAmountOverride.trim() ? Number(quoteAmountOverride) : NaN;
+  const hasValidManualQuoteAmount = Number.isFinite(manualQuoteAmount) && manualQuoteAmount > 0;
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['adminUser', userId],
@@ -145,6 +200,22 @@ export default function AdminUserDetail() {
     queryKey: ['adminUserAccessGrants', userId],
     queryFn: () => apiClient(`/admin/users/${userId}/access-grants`) as Promise<AccessGrant[]>,
     enabled: Number.isFinite(userId) && userId > 0,
+  });
+
+  const { data: extensionQuotes } = useQuery({
+    queryKey: ['adminUserExtensionQuotes', userId],
+    queryFn: () => apiClient(`/admin/users/${userId}/extension-quotes`) as Promise<ExtensionQuote[]>,
+    enabled: Number.isFinite(userId) && userId > 0,
+  });
+
+  const { data: quotePricing } = useQuery({
+    queryKey: ['adminUserQuotePricing', userId, effectiveQuoteDays],
+    queryFn: () =>
+      apiClient(
+        `/admin/users/${userId}/extension-quotes/calculate?extension_days=${effectiveQuoteDays}`,
+      ) as Promise<QuotePricing>,
+    enabled:
+      Number.isFinite(userId) && userId > 0 && grantMode === 'paid' && effectiveQuoteDays > 0,
   });
 
   const {
@@ -270,6 +341,39 @@ export default function AdminUserDetail() {
     onSuccess: () => {
       toast.success('Grant revoked');
       void qc.invalidateQueries({ queryKey: ['adminUserAccessGrants', userId] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const quoteMut = useMutation({
+    mutationFn: () => {
+      const manual = quoteAmountOverride.trim() ? Number(quoteAmountOverride) : undefined;
+      return apiClient(`/admin/users/${userId}/extension-quotes`, {
+        method: 'POST',
+        body: JSON.stringify({
+          features: grantFeatures,
+          extension_days: effectiveQuoteDays,
+          amount_inr: manual && Number.isFinite(manual) && manual > 0 ? manual : undefined,
+          note: grantNote.trim() || undefined,
+        }),
+      });
+    },
+    onSuccess: () => {
+      toast.success('Payment offer created — student will see it on login');
+      setGrantFeatures(['all']);
+      setGrantNote('');
+      setQuoteAmountOverride('');
+      void qc.invalidateQueries({ queryKey: ['adminUserExtensionQuotes', userId] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const cancelQuoteMut = useMutation({
+    mutationFn: (quoteId: number) =>
+      apiClient(`/admin/users/${userId}/extension-quotes/${quoteId}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      toast.success('Offer cancelled');
+      void qc.invalidateQueries({ queryKey: ['adminUserExtensionQuotes', userId] });
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -498,8 +602,31 @@ export default function AdminUserDetail() {
         <section className="bg-chalk border border-border-soft rounded-sm p-6 space-y-4 lg:col-span-2">
           <h2 className="font-display font-bold text-lg text-slate">Manual access grant</h2>
           <p className="font-mono text-[10px] text-ink-faint uppercase tracking-wider">
-            Extend specific content until a chosen date — works even after subscription expiry
+            Paid offer: student pays on login, then access runs for N days. Free grant: immediate access until a date.
           </p>
+
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                { id: 'paid' as const, label: 'Paid extension offer' },
+                { id: 'free' as const, label: 'Free grant (no payment)' },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  setGrantMode(m.id);
+                  if (m.id === 'paid' && grantFeatures.length === 0) setGrantFeatures(['all']);
+                }}
+                className={`rounded-sm px-3 py-2 font-sans text-xs border ${
+                  grantMode === m.id ? 'bg-slate text-chalk border-slate' : 'border-border-soft text-ink-secondary'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
 
           <div className="flex flex-col sm:flex-row sm:items-end gap-4">
             <div className="flex-1">
@@ -533,18 +660,130 @@ export default function AdminUserDetail() {
                 })}
               </div>
             </div>
-            <label className="block sm:w-56 shrink-0">
-              <span className="font-mono text-[10px] text-ink-faint uppercase block mb-2">Access until</span>
-              <input
-                type="datetime-local"
-                value={grantEnd}
-                onChange={(e) => setGrantEnd(e.target.value)}
-                className="w-full bg-chalk-warm border border-border-soft rounded-sm py-2.5 px-3 font-mono text-sm text-slate focus:outline-none focus:ring-2 focus:ring-mint/25 focus:border-mint/40"
-              />
-            </label>
+            {grantMode === 'free' ? (
+              <label className="block sm:w-56 shrink-0">
+                <span className="font-mono text-[10px] text-ink-faint uppercase block mb-2">Access until</span>
+                <input
+                  type="datetime-local"
+                  value={grantEnd}
+                  onChange={(e) => setGrantEnd(e.target.value)}
+                  className="w-full bg-chalk-warm border border-border-soft rounded-sm py-2.5 px-3 font-mono text-sm text-slate focus:outline-none focus:ring-2 focus:ring-mint/25 focus:border-mint/40"
+                />
+              </label>
+            ) : (
+              <div className="flex flex-col gap-3 sm:shrink-0">
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { id: 'days' as const, label: 'By days' },
+                      { id: 'until' as const, label: 'By calendar (end date)' },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setQuoteDurationMode(m.id)}
+                      className={`rounded-sm px-3 py-1.5 font-sans text-xs border ${
+                        quoteDurationMode === m.id
+                          ? 'bg-slate text-chalk border-slate'
+                          : 'border-border-soft text-ink-secondary'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+                {quoteDurationMode === 'days' ? (
+                  <div className="space-y-2">
+                    <label className="block sm:w-40">
+                      <span className="font-mono text-[10px] text-ink-faint uppercase block mb-2">Extension days</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={3660}
+                        value={quoteDays}
+                        onChange={(e) => setQuoteDays(Math.max(1, Number(e.target.value) || 1))}
+                        className="w-full bg-chalk-warm border border-border-soft rounded-sm py-2.5 px-3 font-mono text-sm text-slate focus:outline-none focus:ring-2 focus:ring-mint/25 focus:border-mint/40"
+                      />
+                    </label>
+                    <p className="font-mono text-[10px] text-ink-faint uppercase">Quick months</p>
+                    <div className="flex flex-wrap gap-2">
+                      {PAID_MONTH_PRESETS.map((p) => (
+                        <button
+                          key={p.months}
+                          type="button"
+                          onClick={() => {
+                            setQuoteDurationMode('days');
+                            setQuoteDays(p.days);
+                          }}
+                          className={`rounded-sm px-2.5 py-1 font-sans text-xs border ${
+                            quoteDurationMode === 'days' && quoteDays === p.days
+                              ? 'bg-slate text-chalk border-slate'
+                              : 'border-border-soft text-ink-secondary hover:bg-chalk-warm'
+                          }`}
+                        >
+                          {p.months} mo ({p.days}d)
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <label className="block sm:w-56">
+                    <span className="font-mono text-[10px] text-ink-faint uppercase block mb-2">
+                      Access until (after payment)
+                    </span>
+                    <input
+                      type="datetime-local"
+                      value={quoteAccessUntil}
+                      onChange={(e) => setQuoteAccessUntil(e.target.value)}
+                      className="w-full bg-chalk-warm border border-border-soft rounded-sm py-2.5 px-3 font-mono text-sm text-slate focus:outline-none focus:ring-2 focus:ring-mint/25 focus:border-mint/40"
+                    />
+                    {quoteAccessUntil && (
+                      <span className="font-sans text-xs text-slate/70 mt-1 block">
+                        ≈ {effectiveQuoteDays} day{effectiveQuoteDays === 1 ? '' : 's'} from payment
+                        {effectiveQuoteDays < 1 && ' — pick a future date'}
+                      </span>
+                    )}
+                  </label>
+                )}
+              </div>
+            )}
           </div>
 
+          {grantMode === 'paid' && effectiveQuoteDays > 0 && quotePricing && (
+            <p className="font-sans text-sm text-slate/80">
+              Auto price (pro-rata, {effectiveQuoteDays} days):{' '}
+              <strong>₹{quotePricing.amount_inr.toLocaleString()}</strong>
+              {hasValidManualQuoteAmount && (
+                <span className="text-slate/60">
+                  {' '}
+                  · offer will use manual ₹{manualQuoteAmount.toLocaleString()}
+                </span>
+              )}
+              {!hasValidManualQuoteAmount && quotePricing.gst_percentage > 0 && (
+                <span className="text-slate/60">
+                  {' '}
+                  (incl. {quotePricing.gst_percentage}% GST)
+                </span>
+              )}
+            </p>
+          )}
+
           <div className="flex flex-col sm:flex-row sm:items-end gap-4">
+            {grantMode === 'paid' && (
+              <label className="block sm:w-48 shrink-0">
+                <span className="font-mono text-[10px] text-ink-faint uppercase block mb-2">Manual amount (INR)</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={quoteAmountOverride}
+                  onChange={(e) => setQuoteAmountOverride(e.target.value)}
+                  placeholder="Optional override"
+                  className="w-full bg-chalk-warm border border-border-soft rounded-sm py-2.5 px-3 font-mono text-sm text-slate placeholder:text-slate/35 focus:outline-none focus:ring-2 focus:ring-mint/25 focus:border-mint/40"
+                />
+              </label>
+            )}
             <label className="block flex-1">
               <span className="font-mono text-[10px] text-ink-faint uppercase block mb-2">Note (optional)</span>
               <input
@@ -555,15 +794,79 @@ export default function AdminUserDetail() {
                 className="w-full bg-chalk-warm border border-border-soft rounded-sm py-2.5 px-3 font-sans text-sm text-slate placeholder:text-slate/35 focus:outline-none focus:ring-2 focus:ring-mint/25 focus:border-mint/40"
               />
             </label>
-            <button
-              type="button"
-              disabled={grantFeatures.length === 0 || !grantEnd || grantMut.isPending}
-              onClick={() => grantMut.mutate()}
-              className="shrink-0 bg-slate text-chalk rounded-sm px-6 py-2.5 font-sans text-sm font-semibold hover:bg-slate-light disabled:opacity-45 disabled:cursor-not-allowed"
-            >
-              {grantMut.isPending ? 'Granting…' : 'Grant access'}
-            </button>
+            {grantMode === 'free' ? (
+              <button
+                type="button"
+                disabled={grantFeatures.length === 0 || !grantEnd || grantMut.isPending}
+                onClick={() => grantMut.mutate()}
+                className="shrink-0 bg-slate text-chalk rounded-sm px-6 py-2.5 font-sans text-sm font-semibold hover:bg-slate-light disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                {grantMut.isPending ? 'Granting…' : 'Grant access'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={
+                  grantFeatures.length === 0 || effectiveQuoteDays < 1 || quoteMut.isPending
+                }
+                onClick={() => quoteMut.mutate()}
+                title={
+                  grantFeatures.length === 0
+                    ? 'Select at least one content type'
+                    : effectiveQuoteDays < 1
+                      ? 'Set extension days or a future end date'
+                      : undefined
+                }
+                className="shrink-0 bg-slate text-chalk rounded-sm px-6 py-2.5 font-sans text-sm font-semibold hover:bg-slate-light disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                {quoteMut.isPending ? 'Creating…' : 'Create payment offer'}
+              </button>
+            )}
           </div>
+
+          {(extensionQuotes?.length ?? 0) > 0 && (
+            <ul className="divide-y divide-border-soft border-t border-border-soft mt-2">
+              <li className="font-mono text-[10px] text-ink-faint uppercase py-2">Extension offers</li>
+              {extensionQuotes!.map((q) => (
+                <li key={q.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="font-sans text-sm text-slate font-medium">
+                      {q.feature_labels?.join(', ') || q.features?.join(', ')}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate/50 border border-border-soft rounded-sm px-2 py-0.5">
+                      {q.extension_days} days · ₹{q.amount_inr.toLocaleString()}
+                    </span>
+                    <span
+                      className={`font-mono text-[10px] rounded-full px-2.5 py-0.5 border ${
+                        q.status === 'pending'
+                          ? 'border-amber/30 bg-amber-pale text-amber-900'
+                          : q.status === 'paid'
+                            ? 'border-mint/30 bg-mint-pale text-mint'
+                            : 'border-slate-200 bg-slate-50 text-slate/70'
+                      }`}
+                    >
+                      {q.status}
+                    </span>
+                    {q.access_end_at && (
+                      <span className="font-sans text-xs text-slate/60">until {new Date(q.access_end_at).toLocaleString()}</span>
+                    )}
+                  </div>
+                  {q.status === 'pending' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!window.confirm('Cancel this payment offer?')) return;
+                        cancelQuoteMut.mutate(q.id);
+                      }}
+                      className="font-sans text-[11px] text-blush border border-blush/35 px-2.5 py-1 rounded-sm"
+                    >
+                      Cancel offer
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
 
           {(grants?.length ?? 0) > 0 && (
             <ul className="divide-y divide-border-soft border-t border-border-soft mt-2">

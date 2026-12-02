@@ -39,6 +39,7 @@ const navItems = [
   {
     label: 'COMMUNICATION',
     items: [
+      { label: 'Whatsapp', to: 'https://www.wapblaster.com/auth/login', icon: MessageCircle },
       { label: 'WhatsApp Bulk', to: 'https://wapp.sakshisoftware.in/', icon: Send },
       { label: 'Email Campaigns', to: '/admin/mail', icon: Mail },
     ],
@@ -125,6 +126,8 @@ export default function AdminLayout() {
             <a
               key={item.to}
               href={item.to}
+              target="_blank"
+              rel="noopener noreferrer"
               onClick={onNavigate}
               className="flex items-center gap-3 py-2.5 px-4 mx-3 rounded transition-all duration-200 text-sm font-sans text-chalk/50 hover:text-chalk hover:bg-white/[0.05]"
             >

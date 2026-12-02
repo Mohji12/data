@@ -254,6 +254,7 @@ class RegistrationPaymentTxn(Base):
     user_id = Column(Integer, nullable=False)
     batch_slug = Column(String(255), nullable=False)
     package_id = Column(Integer, nullable=False)
+    extension_quote_id = Column(Integer, nullable=True, index=True)
     amount = Column(Float, default=0.0)
     currency = Column(String(20), default="INR")
     gateway = Column(String(50), default="razorpay")
@@ -368,6 +369,30 @@ class UserAccessGrant(Base):
     note = Column(String(255))
     created_by_admin_id = Column(Integer)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class UserExtensionQuote(Base):
+    """Admin-created paid extension offer: student pays, then access starts for N days."""
+
+    __tablename__ = "user_extension_quote"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    features_json = Column(Text, nullable=False)
+    extension_days = Column(Integer, nullable=False)
+    calculated_amount_inr = Column(Float, default=0.0)
+    amount_inr = Column(Float, nullable=False)
+    gross_amount = Column(Float, default=0.0)
+    gst_percentage = Column(Float, default=0.0)
+    gst_amount = Column(Float, default=0.0)
+    pricing_mode = Column(String(16), nullable=False, default="auto")
+    status = Column(String(20), nullable=False, default="pending", index=True)
+    payment_request_id = Column(String(255))
+    access_end_at = Column(DateTime)
+    note = Column(String(255))
+    created_by_admin_id = Column(Integer)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    paid_at = Column(DateTime)
 
 
 class TestimonialImage(Base):

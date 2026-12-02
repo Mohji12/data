@@ -16,11 +16,17 @@ from sqlalchemy.orm import Session, load_only
 from app.admin_security import get_current_admin
 from app.core.config import get_settings
 from app.db import SessionLocal, get_db
-from app.models import Admin, Country, CouponMaster, Package, User, UserAccessGrant, UserPackagePayment, UserSubscription
+from app.models import Admin, Country, CouponMaster, Package, User, UserAccessGrant, UserExtensionQuote, UserPackagePayment, UserSubscription
 from app.schemas import (
     AdminUserExamAttemptsResponse,
     AdminUserUsageResponse,
     AdminUserVideoProgressResponse,
+)
+from app.services.extension_quote import (
+    ALLOWED_FEATURES,
+    calculate_quote_pricing,
+    create_extension_quote,
+    quote_to_dict,
 )
 from app.services.registration import apply_batch_subscription_filter_to_users, extend_active_subscription
 from app.services.access import admin_subscription_summary, batch_admin_subscription_summaries, batch_slug, subscription_batch_keys
@@ -1068,5 +1074,86 @@ def delete_access_grant(grant_id: int, user_id: int, db: Session = Depends(get_d
                 if (sub.batch_slug or "").strip().lower() in keys and sub.end_at and sub.end_at >= now:
                     sub.end_at = now
                     db.add(sub)
+    db.commit()
+    return {"status": "ok"}
+
+
+# ─── Paid per-user extension quotes ───────────────────────────────────────────
+
+class ExtensionQuotePayload(BaseModel):
+    features: list[str]
+    extension_days: int = Field(ge=1, le=3660)
+    amount_inr: Optional[float] = Field(default=None, ge=0)
+    note: Optional[str] = None
+
+
+@router.get("/{user_id}/extension-quotes")
+def list_extension_quotes(user_id: int, db: Session = Depends(get_db)) -> list[dict]:
+    user = db.query(User.id).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    rows = (
+        db.query(UserExtensionQuote)
+        .filter(UserExtensionQuote.user_id == user_id)
+        .order_by(UserExtensionQuote.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    return [quote_to_dict(r) for r in rows]
+
+
+@router.get("/{user_id}/extension-quotes/calculate")
+def calculate_extension_quote(
+    user_id: int,
+    extension_days: int = Query(ge=1, le=3660),
+    db: Session = Depends(get_db),
+) -> dict:
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return calculate_quote_pricing(db, user, extension_days)
+
+
+@router.post("/{user_id}/extension-quotes")
+def create_extension_quote_route(
+    user_id: int,
+    payload: ExtensionQuotePayload,
+    db: Session = Depends(get_db),
+    admin: Admin = Depends(get_current_admin),
+) -> dict:
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    invalid = [f for f in payload.features if f.strip().lower() not in ALLOWED_FEATURES]
+    if invalid:
+        raise HTTPException(status_code=422, detail="Invalid feature in list.")
+    try:
+        quote = create_extension_quote(
+            db,
+            user,
+            features=payload.features,
+            extension_days=payload.extension_days,
+            amount_inr=payload.amount_inr,
+            note=payload.note,
+            admin_id=admin.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return quote_to_dict(quote)
+
+
+@router.delete("/{user_id}/extension-quotes/{quote_id}")
+def cancel_extension_quote(user_id: int, quote_id: int, db: Session = Depends(get_db)) -> dict:
+    quote = (
+        db.query(UserExtensionQuote)
+        .filter(UserExtensionQuote.id == quote_id, UserExtensionQuote.user_id == user_id)
+        .first()
+    )
+    if not quote:
+        raise HTTPException(status_code=404, detail="Quote not found")
+    if quote.status != "pending":
+        raise HTTPException(status_code=409, detail="Only pending offers can be cancelled.")
+    quote.status = "cancelled"
+    db.add(quote)
     db.commit()
     return {"status": "ok"}

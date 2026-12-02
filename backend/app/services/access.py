@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import re
 import time
 from typing import Any
@@ -749,6 +749,7 @@ def get_subscription_period_for_profile(db: Session, user: User) -> dict | None:
 
 
 def get_extension_offer(db: Session, user: User) -> dict:
+    from app.services.extension_quote import format_admin_quote_headline, get_pending_quote, quote_to_dict
     from app.services.payments import try_finalize_pending_extension_payment
 
     try_finalize_pending_extension_payment(db, user)
@@ -759,6 +760,31 @@ def get_extension_offer(db: Session, user: User) -> dict:
         return {"enabled": False, "reason": "Complete your registration payment first.", "extension_months": 2}
     if (user.approve or "").strip() != "1":
         return {"enabled": False, "reason": "Your account is not approved yet.", "extension_months": 2}
+
+    pending_quote = get_pending_quote(db, user.id)
+    if pending_quote:
+        q = quote_to_dict(pending_quote)
+        preview_end = now + timedelta(days=int(pending_quote.extension_days or 0))
+        return {
+            "enabled": True,
+            "offer_type": "admin_quote",
+            "reason": None,
+            "extension_days": pending_quote.extension_days,
+            "extension_months": max(1, (int(pending_quote.extension_days) + 29) // 30),
+            "quote_id": pending_quote.id,
+            "features": q["features"],
+            "feature_labels": q["feature_labels"],
+            "currency_name": "INR",
+            "gross_amount": pending_quote.gross_amount,
+            "gst_percentage": pending_quote.gst_percentage,
+            "gst_amount": pending_quote.gst_amount,
+            "payment_amount_inr": pending_quote.amount_inr,
+            "estimated_amount": pending_quote.amount_inr,
+            "access_preview_until": preview_end.isoformat(),
+            "extended_end_date": preview_end.date().isoformat(),
+            "headline": format_admin_quote_headline(pending_quote),
+        }
+
     if _user_has_extension_payment(db, user):
         return {"enabled": False, "reason": "You have already purchased the extension.", "extension_months": 2}
 

@@ -15,7 +15,7 @@ from sqlalchemy import inspect
 from sqlalchemy.orm import Session, load_only
 
 from app.core.config import get_settings
-from app.models import CouponMaster, Option, Package, RegistrationPaymentTxn, User, UserPackagePayment, UserSubscription
+from app.models import CouponMaster, Option, Package, RegistrationPaymentTxn, User, UserExtensionQuote, UserPackagePayment, UserSubscription
 from app.services.email_templates import (
     EMAIL_TEMPLATE_TYPE_REGISTRATION_THANK_YOU,
     REGISTRATION_THANK_YOU_SUBJECT,
@@ -33,6 +33,7 @@ from app.services.access import (
     parse_iso_date,
     resolve_extension_access_end_at,
 )
+from app.services.extension_quote import fulfill_paid_quote, get_pending_quote
 from app.services.registration import activate_user_subscription, extend_active_subscription
 from app.schemas import PaymentFinalizeResponse, PaymentOrderResponse
 
@@ -124,12 +125,16 @@ def init_extension_payment(db: Session, user: User) -> dict:
     if payment_amount_inr <= 0:
         raise HTTPException(status_code=400, detail="Calculated extension amount is invalid")
 
-    request_id = f"ext_{user.id}_{int(time.time())}"
+    quote = get_pending_quote(db, user.id) if offer.get("offer_type") == "admin_quote" else None
+    request_id = (
+        f"extq_{quote.id}_{int(time.time())}" if quote else f"ext_{user.id}_{int(time.time())}"
+    )
     txn = RegistrationPaymentTxn(
         request_id=request_id,
         user_id=user.id,
         batch_slug=batch_slug_val,
-        package_id=package_id,
+        package_id=int(package_id or user.package_id or 0),
+        extension_quote_id=quote.id if quote else None,
         amount=payment_amount_inr,
         currency="INR",
         gateway="extension",
@@ -137,15 +142,23 @@ def init_extension_payment(db: Session, user: User) -> dict:
         is_finalized="0",
     )
     db.add(txn)
+    if quote:
+        quote.payment_request_id = request_id
+        db.add(quote)
     db.commit()
-    return {
+    out = {
         "request_id": request_id,
         "amount": payment_amount_inr,
         "currency": "INR",
         "display_amount": display_amount,
         "display_currency": display_currency,
         "extension_months": int(offer.get("extension_months") or 2),
+        "offer_type": offer.get("offer_type") or "batch",
     }
+    if quote:
+        out["extension_days"] = int(quote.extension_days)
+        out["quote_id"] = quote.id
+    return out
 
 
 def _razorpay_auth_header() -> tuple[str, str]:
@@ -639,23 +652,29 @@ def _apply_registration_payment_success(
 
     pkg = db.query(Package).filter(Package.id == txn.package_id).first()
     if is_extension:
-        manual = get_extension_batch_settings(db, user.subscription)
-        extend_months = int(manual.get("months") or 2)
-        base_day = parse_iso_date(manual.get("base_date"))
-        extension_base = (
-            datetime.combine(base_day, datetime.max.time()).replace(microsecond=0) if base_day else None
-        )
-        extension_end = resolve_extension_access_end_at(manual, extension_base, extend_months)
-        extend_active_subscription(
-            db,
-            user_id=user.id,
-            batch_slug=(txn.batch_slug or batch_slug(user.subscription)),
-            extend_months=extend_months,
-            activated_at=now,
-            extension_base_date=extension_base,
-            extension_end_at=extension_end,
-            package_id=txn.package_id or user.package_id,
-        )
+        quote = None
+        if txn.extension_quote_id:
+            quote = db.query(UserExtensionQuote).filter(UserExtensionQuote.id == txn.extension_quote_id).first()
+        if quote and quote.status == "pending":
+            fulfill_paid_quote(db, quote, paid_at=now)
+        else:
+            manual = get_extension_batch_settings(db, user.subscription)
+            extend_months = int(manual.get("months") or 2)
+            base_day = parse_iso_date(manual.get("base_date"))
+            extension_base = (
+                datetime.combine(base_day, datetime.max.time()).replace(microsecond=0) if base_day else None
+            )
+            extension_end = resolve_extension_access_end_at(manual, extension_base, extend_months)
+            extend_active_subscription(
+                db,
+                user_id=user.id,
+                batch_slug=(txn.batch_slug or batch_slug(user.subscription)),
+                extend_months=extend_months,
+                activated_at=now,
+                extension_base_date=extension_base,
+                extension_end_at=extension_end,
+                package_id=txn.package_id or user.package_id,
+            )
     elif pkg:
         plan_type = (pkg.plan_type or "one_time").strip().lower()
         if plan_type == "subscription":
@@ -818,7 +837,18 @@ def confirm_extension_payment(
     db.expire_all()
     db.refresh(user)
     active = find_active_user_subscription(db, user)
-    if not active or not has_active_subscription(db, user, user.subscription):
+    had_quote = False
+    if request_id:
+        txn = (
+            db.query(RegistrationPaymentTxn)
+            .filter(
+                RegistrationPaymentTxn.request_id == request_id,
+                RegistrationPaymentTxn.user_id == user.id,
+            )
+            .first()
+        )
+        had_quote = bool(txn and txn.extension_quote_id)
+    if (not active or not has_active_subscription(db, user, user.subscription)) and not had_quote:
         # Ensure subscription window exists even if an earlier finalize path skipped it.
         manual = get_extension_batch_settings(db, user.subscription)
         extend_months = int(manual.get("months") or 2)

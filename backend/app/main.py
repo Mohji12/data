@@ -28,6 +28,7 @@ from app.models import (
     RegistrationPaymentTxn,
     TestimonialImage,
     UserAccessGrant,
+    UserExtensionQuote,
     WhatsAppWebhookEvent,
 )
 from app.routers.dashboard import router as dashboard_router
@@ -150,6 +151,11 @@ async def lifespan(app: FastAPI):
     MailProviderEvent.__table__.create(bind=engine, checkfirst=True)
     TestimonialImage.__table__.create(bind=engine, checkfirst=True)
     UserAccessGrant.__table__.create(bind=engine, checkfirst=True)
+    UserExtensionQuote.__table__.create(bind=engine, checkfirst=True)
+    _ensure_columns(
+        "registration_payment_txn",
+        {"extension_quote_id": "INT DEFAULT NULL"},
+    )
     _ensure_mail_campaign_throttle_columns()
     try:
         from app.core.job_queue import enqueue_mail_poll

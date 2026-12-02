@@ -120,8 +120,9 @@ export default function Dashboard() {
             <p className="font-sans text-sm text-slate flex-1">
               {summary.extension.headline || (
                 <>
-                  Extend your access by {summary.extension.extension_months} months —{' '}
-                  ₹{summary.extension.payment_amount_inr?.toLocaleString() ?? summary.extension.estimated_amount}
+                  {summary.extension.offer_type === 'admin_quote'
+                    ? `Pay ₹${summary.extension.payment_amount_inr?.toLocaleString() ?? summary.extension.estimated_amount} to extend access`
+                    : `Extend your access by ${summary.extension.extension_months} months — ₹${summary.extension.payment_amount_inr?.toLocaleString() ?? summary.extension.estimated_amount}`}
                 </>
               )}
             </p>

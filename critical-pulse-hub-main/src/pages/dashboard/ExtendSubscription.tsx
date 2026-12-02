@@ -7,9 +7,12 @@ import { useAuthStore } from '@/store/authStore';
 interface ExtensionOffer {
   enabled: boolean;
   reason?: string;
+  offer_type?: 'batch' | 'admin_quote';
   days_to_expiry?: number;
   current_end_at?: string;
   extension_months: number;
+  extension_days?: number;
+  feature_labels?: string[];
   estimated_amount?: number;
   currency_name?: string;
   payment_amount_inr?: number;
@@ -19,6 +22,7 @@ interface ExtensionOffer {
   gst_amount?: number;
   batch_end_date?: string;
   extended_end_date?: string;
+  access_preview_until?: string;
   headline?: string;
 }
 
@@ -123,7 +127,10 @@ export default function ExtendSubscription() {
           amount: Math.round(order.amount * 100),
           currency: order.currency,
           name: 'Dr. Harish CCM',
-          description: `Subscription Extension (${offer?.extension_months || 2} months)`,
+          description:
+            offer?.offer_type === 'admin_quote'
+              ? `Course extension (${offer?.extension_days || 0} days)`
+              : `Subscription Extension (${offer?.extension_months || 2} months)`,
           order_id: order.order_id,
           handler: async (response: {
             razorpay_order_id: string;
@@ -226,10 +233,21 @@ export default function ExtendSubscription() {
           Extend your current subscription by <strong>{offer.extension_months} months</strong>.
         </p>
       )}
-      {offer.extended_end_date && (
+      {offer.offer_type === 'admin_quote' && (offer.feature_labels?.length ?? 0) > 0 && (
+        <p className="font-sans text-sm text-ink-muted mb-3">
+          Includes: <strong>{offer.feature_labels!.join(', ')}</strong>
+          {offer.extension_days ? (
+            <>
+              {' '}
+              for <strong>{offer.extension_days} days</strong> from the moment you pay.
+            </>
+          ) : null}
+        </p>
+      )}
+      {(offer.extended_end_date || offer.access_preview_until) && (
         <p className="font-sans text-sm text-ink-muted mb-6">
-          After payment, video library and mock tests unlock <strong>immediately</strong> and stay
-          available until <strong>{formatDisplayDate(offer.extended_end_date)}</strong>.
+          After payment, access unlocks <strong>immediately</strong> until{' '}
+          <strong>{formatDisplayDate(offer.extended_end_date || offer.access_preview_until)}</strong>.
         </p>
       )}
       {!offer.extended_end_date && (
