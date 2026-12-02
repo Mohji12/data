@@ -200,7 +200,7 @@ export default function Dashboard() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {[
             ...(summary?.video?.enabled ? [{ title: 'Watch Videos', sub: 'Access your batch folders', to: '/dashboard/videos' }] : []),
-            ...(summary?.video?.enabled && (user?.course || '').toUpperCase().includes('NEET')
+            ...(summary?.video?.enabled && /NEET|MCCM/i.test(user?.course || '')
               ? [{ title: "Topic Wise MCQ's", sub: 'Mock test discussion videos', to: '/dashboard/videos?collection=mcq', icon: FileQuestion }]
               : []),
             ...(summary?.mock_test?.enabled ? [{ title: 'Mock Tests', sub: 'Practice real exam patterns', to: '/dashboard/quiz' }] : []),

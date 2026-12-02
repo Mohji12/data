@@ -34,7 +34,7 @@ export default function StudentLayout() {
     }
     return isActive(to);
   };
-  const isNeet = (user?.course || '').toUpperCase().includes('NEET');
+  const isNeet = /NEET|MCCM/i.test(user?.course || '');
   const canExtend = !!summary?.extension?.enabled;
   const canCertificate = !!summary?.certificate?.enabled;
   const certificateOnly = !!summary?.certificate_only;
