@@ -77,6 +77,8 @@ class Settings:
             self.cors_origins = [
                 "https://harishcriticalcareclasses.com",
                 "https://www.harishcriticalcareclasses.com",
+                "https://new.harishcriticalcareclasses.com",
+                "https://api.harishcriticalcareclasses.com",
                 "https://krintixsample.site",
                 "https://data-eta-one.vercel.app",
                 "https://staging.dsuusrdh99pl9.amplifyapp.com",

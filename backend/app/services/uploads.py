@@ -86,7 +86,7 @@ _BLOCKED_THUMBNAIL_HOSTS = {
     "harishcriticalcareclasses.com",
     "www.harishcriticalcareclasses.com",
 }
-_VIDEO_THUMBNAIL_API = "https://api.harishcriticalcareclasses.com"
+_VIDEO_THUMBNAIL_API = "https://new.harishcriticalcareclasses.com"
 
 
 def _usable_thumbnail_base(url: str) -> Optional[str]:
@@ -117,7 +117,7 @@ def public_video_thumbnail_url(image: Optional[str]) -> Optional[str]:
     else:
         name = raw.split("/")[-1]
     name = name.split("?")[0].split("#")[0].strip()
-    if not name or name in {".", ".."} or "/" in name:
+    if not name or name in {".", "..", "0", "null"} or "/" in name:
         return None
     settings = get_settings()
     base = _usable_thumbnail_base(settings.api_public_base_url) or _usable_thumbnail_base(

@@ -1,5 +1,6 @@
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { ensureMobileAdminDocumentClass, isMobileAdminEmbed } from '@/lib/mobileAdminEmbed';
 import { Menu } from 'lucide-react';
 import {
   LayoutDashboard,
@@ -100,6 +101,11 @@ export default function AdminLayout() {
   const navigate = useNavigate();
   const { logout, user } = useAuthStore();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mobileEmbed = isMobileAdminEmbed();
+
+  useEffect(() => {
+    ensureMobileAdminDocumentClass();
+  }, []);
 
   const isActive = (to: string, match?: 'exact') => {
     if (match === 'exact') return location.pathname === to;
@@ -113,6 +119,14 @@ export default function AdminLayout() {
         ? 'TECH ADMIN'
         : 'ADMIN'
       : '';
+
+  const handleSignOut = () => {
+    void logout();
+    navigate('/admin/login');
+  };
+
+  const signOutButtonClass =
+    'inline-flex items-center justify-center gap-1.5 rounded-sm border border-blush/50 bg-blush/10 px-3 py-2 font-sans text-xs font-semibold text-blush hover:bg-blush/15 transition-colors shrink-0';
 
   const renderNav = (onNavigate?: () => void) =>
     navItems.map((section) => (
@@ -154,7 +168,7 @@ export default function AdminLayout() {
     ));
 
   return (
-    <div className="flex min-h-screen">
+    <div className={`flex min-h-screen admin-shell ${mobileEmbed ? 'max-w-full overflow-x-hidden' : ''}`}>
       <aside className="hidden lg:flex flex-col w-60 bg-monitor-card fixed top-0 bottom-0 z-30 overflow-y-auto">
         <div className="px-5 pt-6 pb-2 flex items-center gap-3">
           <Link to="/" className="flex items-center gap-2">
@@ -177,22 +191,17 @@ export default function AdminLayout() {
               {user.email}
             </div>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              void logout();
-              navigate('/admin/login');
-            }}
-            className="flex items-center gap-2 text-chalk/40 hover:text-blush transition-colors font-mono text-xs"
-          >
+          <button type="button" onClick={handleSignOut} className={signOutButtonClass}>
             <LogOut size={14} />
-            Sign Out
+            Sign out
           </button>
         </div>
       </aside>
 
-      <div className="flex-1 min-w-0 lg:ml-60 bg-chalk-warm min-h-screen">
-        <header className="lg:hidden sticky top-0 z-40 flex items-center justify-between gap-3 border-b border-border-soft bg-monitor-card px-4 py-3">
+      <div className="admin-shell-main flex-1 min-w-0 w-full lg:ml-60 bg-chalk-warm min-h-screen">
+        <header
+          className={`lg:hidden sticky top-0 z-40 flex w-full max-w-full items-center justify-between gap-2 border-b border-border-soft bg-monitor-card px-3 py-2.5 admin-mobile-header box-border ${mobileEmbed ? 'shadow-sm !pt-2' : ''}`}
+        >
           <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
             <SheetTrigger asChild>
               <button
@@ -204,18 +213,56 @@ export default function AdminLayout() {
                 Menu
               </button>
             </SheetTrigger>
-            <SheetContent side="left" className="w-[min(100vw,18rem)] bg-monitor-card border-white/10 p-0 overflow-y-auto">
-              <SheetHeader className="px-5 pt-6 pb-2 text-left">
+            <SheetContent
+              side="left"
+              className="flex h-full max-h-[100dvh] w-[min(100vw,18rem)] flex-col bg-monitor-card border-white/10 p-0"
+            >
+              <SheetHeader className="shrink-0 px-5 pt-6 pb-2 text-left">
                 <SheetTitle className="text-chalk font-display">Admin</SheetTitle>
               </SheetHeader>
-              <nav className="pb-8">{renderNav(() => setMobileNavOpen(false))}</nav>
+              <nav className="min-h-0 flex-1 overflow-y-auto pb-4">
+                {renderNav(() => setMobileNavOpen(false))}
+              </nav>
+              <div className="shrink-0 border-t border-white/10 bg-monitor-card px-4 py-4 admin-mobile-sheet-footer">
+                {user?.role === 'admin' && user.email ? (
+                  <p className="mb-3 truncate font-mono text-[10px] text-chalk/45" title={user.email}>
+                    {user.email}
+                  </p>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileNavOpen(false);
+                    handleSignOut();
+                  }}
+                  className={`${signOutButtonClass} w-full py-3 text-sm`}
+                >
+                  <LogOut size={16} />
+                  Sign out
+                </button>
+              </div>
             </SheetContent>
           </Sheet>
-          <span className="font-mono text-[10px] bg-amber-glow text-amber border border-amber/30 rounded-sm px-2 py-0.5">
-            {roleLabel || 'ADMIN'}
-          </span>
+          <div className="ml-auto flex items-center gap-2">
+            <span className="font-mono text-[10px] bg-amber-glow text-amber border border-amber/30 rounded-sm px-2 py-0.5">
+              {roleLabel || 'ADMIN'}
+            </span>
+            {!mobileEmbed ? (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className={signOutButtonClass}
+                aria-label="Sign out"
+              >
+                <LogOut size={14} />
+                <span>Sign out</span>
+              </button>
+            ) : null}
+          </div>
         </header>
-        <Outlet />
+        <div className="admin-page w-full max-w-full min-w-0">
+          <Outlet />
+        </div>
       </div>
     </div>
   );

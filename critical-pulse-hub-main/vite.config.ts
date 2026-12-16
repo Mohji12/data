@@ -15,6 +15,7 @@ const API_PROXY_PREFIXES = [
   "health",
   "events",
   "webhook",
+  "mail",
 ] as const;
 
 function buildDevProxy(proxyTarget: string) {
@@ -22,6 +23,8 @@ function buildDevProxy(proxyTarget: string) {
     target: proxyTarget,
     changeOrigin: true,
     secure: proxyTarget.startsWith("https://"),
+    timeout: 120_000,
+    proxyTimeout: 120_000,
     // Only SPA navigations (GET + HTML). Never bypass POST/PUT API calls.
     bypass: (req: { method?: string; headers?: { accept?: string } }) => {
       if (req.method !== "GET") return undefined;

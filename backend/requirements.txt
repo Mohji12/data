@@ -17,3 +17,7 @@ rq>=2.0.0
 fakeredis>=2.21.0
 bleach>=6.0.0
 dnspython>=2.6.0
+google-api-python-client>=2.100.0
+google-auth>=2.25.0
+google-auth-oauthlib>=1.2.0
+cloudinary>=1.41.0

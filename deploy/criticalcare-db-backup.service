@@ -1,0 +1,16 @@
+[Unit]
+Description=Critical Care MySQL backup to Google Drive
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/data/backend
+EnvironmentFile=/home/ubuntu/data/backend/.env
+ExecStart=/home/ubuntu/data/backend/venv/bin/python scripts/hourly_db_backup_to_drive.py
+Nice=10
+IOSchedulingClass=best-effort
+
+[Install]
+WantedBy=multi-user.target

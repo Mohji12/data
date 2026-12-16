@@ -195,3 +195,122 @@ input::-webkit-inner-spin-button {
 input[type=number] {
   -moz-appearance: textfield;
 }
+
+/* Expo app: admin panel in WebView — prevent horizontal bleed and tighten small screens */
+html.ccc-mobile-admin {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+html.ccc-mobile-admin,
+html.ccc-mobile-admin body,
+html.ccc-mobile-admin #root {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+html.ccc-mobile-admin .admin-shell {
+  width: 100%;
+  max-width: 100vw;
+  min-height: 100dvh;
+  box-sizing: border-box;
+}
+
+html.ccc-mobile-admin .admin-shell-main {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  box-sizing: border-box;
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+}
+
+html.ccc-mobile-admin .admin-page {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+html.ccc-mobile-admin .admin-mobile-sheet-footer {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+}
+
+html.ccc-mobile-admin .admin-stat-grid {
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 420px) {
+  html.ccc-mobile-admin .admin-stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+html.ccc-mobile-admin .admin-stat-card {
+  min-width: 0;
+  overflow: hidden;
+}
+
+html.ccc-mobile-admin .admin-stat-value {
+  font-size: clamp(1.15rem, 4.5vw, 2.25rem);
+  line-height: 1.2;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+html.ccc-mobile-admin .admin-stat-value--money {
+  font-size: clamp(0.95rem, 3.8vw, 1.35rem);
+  letter-spacing: -0.02em;
+}
+
+html.ccc-mobile-admin .admin-mobile-header {
+  padding-top: 0.5rem;
+}
+
+html.ccc-mobile-admin .admin-table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
+}
+
+html.ccc-mobile-admin [role='dialog'],
+html.ccc-mobile-admin [data-radix-dialog-content] {
+  max-width: min(calc(100vw - 1.5rem), 32rem) !important;
+}
+
+html.ccc-mobile-admin [data-radix-sheet-content] {
+  max-width: min(100vw, 18rem) !important;
+}
+
+/* Default admin page padding on phone */
+@media (max-width: 639px) {
+  html.ccc-mobile-admin .admin-page > div.p-6,
+  html.ccc-mobile-admin .admin-page > div[class*='p-6'] {
+    padding: 1rem !important;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  html.ccc-mobile-admin .admin-page h1.font-display {
+    font-size: 1.5rem;
+    line-height: 1.25;
+  }
+
+  html.ccc-mobile-admin .admin-page .overflow-x-auto {
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  html.ccc-mobile-admin .admin-page table {
+    font-size: 11px;
+  }
+
+  html.ccc-mobile-admin .admin-page th,
+  html.ccc-mobile-admin .admin-page td {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+}

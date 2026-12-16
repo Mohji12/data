@@ -102,16 +102,34 @@ def _sql_literal(value: Any) -> str:
     return f"'{escaped}'"
 
 
-def _connect(settings: Any) -> pymysql.connections.Connection:
+SYSTEM_DATABASES = frozenset(
+    {"information_schema", "performance_schema", "mysql", "sys"}
+)
+
+
+def _connect(settings: Any, *, database: str | None = None) -> pymysql.connections.Connection:
     return pymysql.connect(
         host=settings.db_host,
         port=settings.db_port,
         user=settings.db_user,
         password=settings.db_password,
-        database=settings.db_name,
+        database=database if database is not None else settings.db_name,
         charset="utf8mb4",
         cursorclass=pymysql.cursors.Cursor,
     )
+
+
+def list_databases(settings: Any, *, include_system: bool = False) -> list[str]:
+    conn = _connect(settings, database=None)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SHOW DATABASES")
+            names = [row[0] for row in cur.fetchall()]
+    finally:
+        conn.close()
+    if not include_system:
+        names = [n for n in names if n not in SYSTEM_DATABASES]
+    return names
 
 
 def _list_tables(conn: pymysql.connections.Connection, only: set[str] | None) -> list[str]:
@@ -133,6 +151,8 @@ def export_via_mysqldump(
     tables: list[str] | None,
     schema_only: bool,
     data_only: bool,
+    database: str | None = None,
+    all_databases: bool = False,
 ) -> None:
     mysqldump = _find_mysqldump()
     if not mysqldump:
@@ -159,15 +179,21 @@ def export_via_mysqldump(
     if data_only:
         cmd.append("--no-create-info")
 
-    cmd.append(settings.db_name)
-    if tables:
-        cmd.extend(tables)
+    db_label = "ALL DATABASES" if all_databases else (database or settings.db_name)
+    if all_databases:
+        if tables:
+            raise ValueError("--tables cannot be used with --all-databases")
+        cmd.append("--all-databases")
+    else:
+        cmd.append(database or settings.db_name)
+        if tables:
+            cmd.extend(tables)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("w", encoding="utf-8", newline="\n") as out:
         header = (
             f"-- MySQL dump via mysqldump\n"
-            f"-- Host: {settings.db_host}  Database: {settings.db_name}\n"
+            f"-- Host: {settings.db_host}  Database: {db_label}\n"
             f"-- Generated: {datetime.now().isoformat(timespec='seconds')}\n\n"
         )
         out.write(header)
@@ -195,21 +221,25 @@ def export_via_python(
     schema_only: bool,
     data_only: bool,
     batch_rows: int,
+    database: str | None = None,
 ) -> None:
     only = set(tables) if tables else None
-    conn = _connect(settings)
+    db = database or settings.db_name
+    conn = _connect(settings, database=db)
     try:
         table_names = _list_tables(conn, only)
         output.parent.mkdir(parents=True, exist_ok=True)
         with output.open("w", encoding="utf-8", newline="\n") as out:
             out.write(
                 f"-- Python SQL export\n"
-                f"-- Host: {settings.db_host}  Database: {settings.db_name}\n"
+                f"-- Host: {settings.db_host}  Database: {db}\n"
                 f"-- Generated: {datetime.now().isoformat(timespec='seconds')}\n\n"
                 "SET NAMES utf8mb4;\n"
                 "SET FOREIGN_KEY_CHECKS=0;\n"
                 "SET SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\n\n"
             )
+            if not data_only:
+                out.write(f"CREATE DATABASE IF NOT EXISTS `{db}`;\nUSE `{db}`;\n\n")
 
             for name in table_names:
                 print(f"  {name} ...")
@@ -264,6 +294,115 @@ def export_via_python(
         print(f"Wrote {output} ({output.stat().st_size:,} bytes) via Python ({len(table_names)} tables)")
     finally:
         conn.close()
+
+
+def _all_databases_output_dir() -> Path:
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    out_dir = _BACKEND / "dumps" / f"all_databases_{stamp}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return out_dir
+
+
+def export_all_databases(
+    settings: Any,
+    *,
+    method: str,
+    out_dir: Path | None,
+    combined_output: Path | None,
+    include_system: bool,
+    schema_only: bool,
+    data_only: bool,
+    batch_rows: int,
+) -> list[Path]:
+    """Export every database the MySQL user can see. Returns list of written files."""
+    if combined_output and out_dir:
+        raise ValueError("Use combined_output or out_dir, not both")
+    if schema_only and data_only:
+        raise ValueError("Use only one of schema_only or data_only")
+
+    written: list[Path] = []
+    use_mysqldump = method == "mysqldump" or (method == "auto" and _find_mysqldump())
+
+    if combined_output and use_mysqldump:
+        export_via_mysqldump(
+            settings,
+            combined_output,
+            tables=None,
+            schema_only=schema_only,
+            data_only=data_only,
+            all_databases=True,
+        )
+        return [combined_output]
+
+    databases = list_databases(settings, include_system=include_system)
+    if not databases:
+        raise RuntimeError("No databases to export (check DB user privileges).")
+
+    if combined_output:
+        combined_output.parent.mkdir(parents=True, exist_ok=True)
+        with combined_output.open("w", encoding="utf-8", newline="\n") as out:
+            out.write(
+                f"-- Python SQL export — all databases\n"
+                f"-- Host: {settings.db_host}\n"
+                f"-- Generated: {datetime.now().isoformat(timespec='seconds')}\n"
+                f"-- Databases: {', '.join(databases)}\n\n"
+                "SET NAMES utf8mb4;\n"
+                "SET FOREIGN_KEY_CHECKS=0;\n"
+                "SET SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\n\n"
+            )
+        for db in databases:
+            print(f"\n=== Database `{db}` ===")
+            part = combined_output.parent / f".__part_{db}.sql"
+            export_via_python(
+                settings,
+                part,
+                tables=None,
+                schema_only=schema_only,
+                data_only=data_only,
+                batch_rows=batch_rows,
+                database=db,
+            )
+            with part.open(encoding="utf-8") as pf, combined_output.open("a", encoding="utf-8") as dest:
+                dest.write(f"\n-- -------- database `{db}` --------\n\n")
+                dest.write(pf.read())
+            part.unlink(missing_ok=True)
+        with combined_output.open("a", encoding="utf-8") as out:
+            out.write("\nSET FOREIGN_KEY_CHECKS=1;\n")
+        print(f"Wrote {combined_output} ({combined_output.stat().st_size:,} bytes)")
+        return [combined_output]
+
+    target_dir = out_dir or _all_databases_output_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for db in databases:
+        output = target_dir / f"{db}.sql"
+        print(f"\n=== Database `{db}` -> {output.name} ===")
+        try:
+            if use_mysqldump:
+                export_via_mysqldump(
+                    settings,
+                    output,
+                    tables=None,
+                    schema_only=schema_only,
+                    data_only=data_only,
+                    database=db,
+                )
+            else:
+                export_via_python(
+                    settings,
+                    output,
+                    tables=None,
+                    schema_only=schema_only,
+                    data_only=data_only,
+                    batch_rows=batch_rows,
+                    database=db,
+                )
+            written.append(output)
+        except Exception as exc:
+            print(f"  SKIP `{db}`: {exc}")
+    if not written:
+        raise RuntimeError("No database exported successfully.")
+    print(f"\nExported {len(written)} database(s) under {target_dir}")
+    return written
 
 
 def main(argv: Iterable[str] | None = None) -> None:

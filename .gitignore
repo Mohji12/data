@@ -15,12 +15,20 @@ venv/
 node_modules/
 dist/
 dist-ssr/
+mobile-app/.expo/
+mobile-app/android/
+mobile-app/ios/
+mobile-app/.env
 
 # Archives / misc
 backend.zip
 backend/dumps/
+backend/secrets/
+server-mirror/
 backups/
 *.log
+*.apk
+CCC-Learn-dev-client.apk
 
 # OS / IDE
 .DS_Store

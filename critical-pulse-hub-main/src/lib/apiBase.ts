@@ -23,6 +23,19 @@ function getProxyTargetForDisplay(): string {
   return raw.replace(/\/$/, '') || LOCAL_DEV_API;
 }
 
+/** Base for `/upload/...` static files (always absolute — not Vite localhost when using dev proxy). */
+export function getPublicAssetBaseUrl(): string {
+  const doc = String(import.meta.env.VITE_DOCUMENT_PUBLIC_BASE_URL ?? '').trim();
+  if (doc) return doc.replace(/\/$/, '');
+  const api = getApiBaseUrl();
+  if (api) return api;
+  if (import.meta.env.DEV && import.meta.env.VITE_API_USE_PROXY === 'true') {
+    return getProxyTargetForDisplay();
+  }
+  if (typeof window !== 'undefined') return window.location.origin.replace(/\/$/, '');
+  return LOCAL_DEV_API;
+}
+
 /** For debugging in the browser console. */
 export function getResolvedApiBaseForDisplay(): string {
   const base = getApiBaseUrl();
@@ -38,7 +51,7 @@ export function resolvePublicUploadUrl(pathOrUrl: string | null | undefined): st
   const s = (pathOrUrl || '').trim();
   if (!s) return null;
   if (/^https?:\/\//i.test(s)) return s;
-  const base = getApiBaseUrl().replace(/\/$/, '');
+  const base = getPublicAssetBaseUrl();
   const path = s.startsWith('/') ? s : `/${s}`;
   return `${base}${path}`;
 }
@@ -59,10 +72,7 @@ export function resolveCampaignImageUrl(filenameOrUrl: string | null | undefined
   }
   if (!fn) return null;
   const path = `${marker}${fn}`;
-  const apiBase = getApiBaseUrl().replace(/\/$/, '');
-  if (apiBase) return `${apiBase}${path}`;
-  if (typeof window !== 'undefined') return `${window.location.origin}${path}`;
-  return `${LOCAL_DEV_API}${path}`;
+  return `${getPublicAssetBaseUrl()}${path}`;
 }
 
 /** Video thumbnails are files on the API (`/upload/video/image/`), even if a stored URL points at the website. */
@@ -73,9 +83,11 @@ export function resolveVideoThumbnailUrl(url: string | null | undefined): string
   const idx = raw.indexOf(marker);
   if (idx >= 0) {
     const name = raw.slice(idx + marker.length).split(/[?#]/)[0];
-    if (!name) return null;
+    if (!name || name === '0' || name === 'null') return null;
     return resolvePublicUploadUrl(`${marker}${name}`);
   }
+  const tail = raw.split(/[\\/]/).pop() || raw;
+  if (!tail || tail === '0' || tail === 'null') return null;
   return resolvePublicUploadUrl(raw);
 }
 
@@ -132,6 +144,32 @@ export async function downloadAuthenticatedFile(
 
   const blob = await res.blob();
   const filename = filenameFromContentDisposition(res.headers.get('Content-Disposition'), fallback);
+
+  const mobileBridge = (window as unknown as { ReactNativeWebView?: { postMessage: (s: string) => void } })
+    .ReactNativeWebView;
+  if ((window as unknown as { __CCC_MOBILE_ADMIN__?: boolean }).__CCC_MOBILE_ADMIN__ && mobileBridge) {
+    await new Promise<void>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          mobileBridge.postMessage(
+            JSON.stringify({
+              type: 'ccc-download',
+              filename,
+              dataUrl: typeof reader.result === 'string' ? reader.result : '',
+            }),
+          );
+          resolve();
+        } catch (e) {
+          reject(e);
+        }
+      };
+      reader.onerror = () => reject(reader.error || new Error('Could not read download'));
+      reader.readAsDataURL(blob);
+    });
+    return;
+  }
+
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -165,6 +203,35 @@ export async function openAuthenticatedPdf(pathWithQuery: string): Promise<void>
   }
 
   const blob = await res.blob();
+  const filename =
+    filenameFromContentDisposition(res.headers.get('Content-Disposition'), 'document.pdf') ||
+    'document.pdf';
+
+  const mobileBridge = (window as unknown as { ReactNativeWebView?: { postMessage: (s: string) => void } })
+    .ReactNativeWebView;
+  if ((window as unknown as { __CCC_MOBILE_ADMIN__?: boolean }).__CCC_MOBILE_ADMIN__ && mobileBridge) {
+    await new Promise<void>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          mobileBridge.postMessage(
+            JSON.stringify({
+              type: 'ccc-download',
+              filename,
+              dataUrl: typeof reader.result === 'string' ? reader.result : '',
+            }),
+          );
+          resolve();
+        } catch (e) {
+          reject(e);
+        }
+      };
+      reader.onerror = () => reject(reader.error || new Error('Could not read PDF'));
+      reader.readAsDataURL(blob);
+    });
+    return;
+  }
+
   const dl = URL.createObjectURL(blob);
   window.open(dl, '_blank', 'noopener,noreferrer');
   setTimeout(() => URL.revokeObjectURL(dl), 60_000);

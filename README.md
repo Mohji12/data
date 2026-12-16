@@ -8,6 +8,7 @@ Full-stack registration, payments (Razorpay), student dashboard (videos, quizzes
 |--------|--------|
 | `backend/` | FastAPI + SQLAlchemy |
 | `critical-pulse-hub-main/` | React + Vite + TypeScript |
+| `mobile-app/` | Expo (React Native) — Android student app MVP |
 
 ## Setup
 
