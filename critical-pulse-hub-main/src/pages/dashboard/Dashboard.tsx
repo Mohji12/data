@@ -6,6 +6,7 @@ import { PlayCircle, ClipboardCheck, BookOpen, ArrowUpRight, Calendar, FileQuest
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '@/lib/apiClient';
 import AppLoader from '@/components/AppLoader';
+import ContinueWatchingRow from '@/components/dashboard/ContinueWatchingRow';
 
 type VideoFolder = { id: number; name: string; display_order?: number };
 
@@ -197,6 +198,8 @@ export default function Dashboard() {
             );
           })}
         </div>
+
+        {videoEnabled && <ContinueWatchingRow />}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {[

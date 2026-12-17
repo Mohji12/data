@@ -317,6 +317,7 @@ class UserVideoProgress(Base):
     video_id = Column(Integer, nullable=False)
     watched_seconds = Column(Integer, nullable=False, default=0)
     last_position_seconds = Column(Float, nullable=True)
+    duration_seconds = Column(Float, nullable=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     created_at = Column(DateTime, default=datetime.utcnow)
 

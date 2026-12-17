@@ -6,7 +6,9 @@ from app.services.video_progress import (
     clamp_delta_seconds,
     folder_remaining,
     hours_from_seconds,
+    is_continue_watching_eligible,
     is_video_watched,
+    progress_percent,
     summarize_admin_video_progress,
     watched_minutes_from_seconds,
 )
@@ -58,6 +60,25 @@ def test_summarize_admin_video_progress_empty():
         "hours_spent": 0.0,
         "watched_threshold_seconds": 600,
     }
+
+
+def test_is_continue_watching_eligible():
+    assert is_continue_watching_eligible(0, 3600) is False
+    assert is_continue_watching_eligible(29, 3600) is False
+    assert is_continue_watching_eligible(60, 3600) is True
+    assert is_continue_watching_eligible(1800, 3600) is True
+    assert is_continue_watching_eligible(3600 - 30, 3600) is False
+    assert is_continue_watching_eligible(3330, 3600) is False  # 92.5%
+    assert is_continue_watching_eligible(120, None) is True
+    assert is_continue_watching_eligible(120, 0) is True
+
+
+def test_progress_percent():
+    assert progress_percent(0, 100) == 0
+    assert progress_percent(50, 100) == 50
+    assert progress_percent(99.6, 100) == 100
+    assert progress_percent(30, None) is None
+    assert progress_percent(None, 100) is None
 
 
 def test_summarize_admin_video_progress_mixed():

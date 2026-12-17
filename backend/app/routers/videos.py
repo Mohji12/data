@@ -28,6 +28,7 @@ from app.services.module_exam_gate import _load_folder_exam_map
 from app.services.video_progress import (
     WATCHED_THRESHOLD_SECONDS,
     is_video_watched,
+    progress_fields_from_row,
     upsert_watch_progress,
 )
 
@@ -336,6 +337,7 @@ def record_video_progress(
         video_id=video.id,
         delta_seconds=payload.delta_seconds,
         position_seconds=payload.position_seconds,
+        duration_seconds=payload.duration_seconds,
     )
     return VideoProgressResponse(
         video_id=video.id,
@@ -388,6 +390,16 @@ def get_video_detail(
     )
     db.commit()
 
+    prog = (
+        db.query(UserVideoProgress)
+        .filter(
+            UserVideoProgress.user_id == current_user.id,
+            UserVideoProgress.video_id == video.id,
+        )
+        .first()
+    )
+    resume = progress_fields_from_row(prog)
+
     return VideoDetail(
         id=video.id,
         title=video.title,
@@ -397,6 +409,7 @@ def get_video_detail(
         thumbnail_url=_public_video_thumbnail_url(video.image),
         video_url=video.video_link,
         upload_date=video.upload_date,
+        **resume,
     )
 
 

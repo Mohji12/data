@@ -28,6 +28,8 @@ type ProtectedVideoEmbedProps = {
   title: string;
   /** When set, accumulate played seconds via POST /videos/{id}/progress. */
   videoId?: number | null;
+  /** Resume playback from a saved position (continue watching). */
+  initialPositionSeconds?: number | null;
 };
 
 function isIphone(): boolean {
@@ -182,7 +184,12 @@ function useBlockRightClick() {
  *  - Fullscreen button
  *  - Keyboard: ← → = ±10s, Space = play/pause, F = fullscreen, +/- = zoom (fullscreen)
  */
-export default function ProtectedVideoEmbed({ videoUrl, title, videoId }: ProtectedVideoEmbedProps) {
+export default function ProtectedVideoEmbed({
+  videoUrl,
+  title,
+  videoId,
+  initialPositionSeconds,
+}: ProtectedVideoEmbedProps) {
   useBlockRightClick();
 
   const hostRef = useRef<HTMLDivElement>(null);
@@ -235,6 +242,8 @@ export default function ProtectedVideoEmbed({ videoUrl, title, videoId }: Protec
   const lastFullscreenToggleRef = useRef(0);
   const controlsPointerDownRef = useRef(false);
   const flushWatchProgressRef = useRef<(force?: boolean) => void>(() => {});
+  const initialSeekAppliedRef = useRef(false);
+  const applyInitialSeekOnceRef = useRef<() => void>(() => {});
   const iosLike = typeof navigator !== 'undefined' && isIosLike();
   const viewer = useAuthStore((s) => s.user);
   const copyrightNotice = [
@@ -271,6 +280,7 @@ export default function ProtectedVideoEmbed({ videoUrl, title, videoId }: Protec
   const [currentQuality, setCurrentQuality] = useState<string>('auto');
   const [showQualityMenu, setShowQualityMenu] = useState(false);
   const [playerError, setPlayerError] = useState<string | null>(null);
+  const [resumeHint, setResumeHint] = useState<string | null>(null);
   const currentQualityRef = useRef('auto');
   /** Once the user picks a quality from the menu, stop auto-selecting the max. */
   const userPickedQualityRef = useRef(false);
@@ -389,11 +399,13 @@ export default function ProtectedVideoEmbed({ videoUrl, title, videoId }: Protec
       const deltaSeconds = Math.min(30, Math.max(0, Math.round(elapsedMs / 1000)));
       watchAnchorMsRef.current = Date.now();
       if (deltaSeconds <= 0) return;
+      const dur = durationRef.current > 0 ? durationRef.current : undefined;
       void apiClient(`/videos/${videoId}/progress`, {
         method: 'POST',
         body: JSON.stringify({
           delta_seconds: deltaSeconds,
           position_seconds: currentTimeRef.current,
+          ...(dur != null ? { duration_seconds: dur } : {}),
         }),
       }).catch(() => {
         // Keep playback uninterrupted; next tick will retry remaining time.
@@ -590,6 +602,9 @@ export default function ProtectedVideoEmbed({ videoUrl, title, videoId }: Protec
       }
       isPlayingRef.current = shouldPlay;
       setIsPlaying(shouldPlay);
+      if (shouldPlay) {
+        setResumeHint(null);
+      }
 
       if (isDirectVideo) {
         const video = videoRef.current;
@@ -864,6 +879,17 @@ export default function ProtectedVideoEmbed({ videoUrl, title, videoId }: Protec
     [commitSeekToPlayer],
   );
 
+  useEffect(() => {
+    applyInitialSeekOnceRef.current = () => {
+      if (initialSeekAppliedRef.current) return;
+      const target = initialPositionSeconds;
+      if (target == null || !Number.isFinite(target) || target <= 1) return;
+      initialSeekAppliedRef.current = true;
+      commitSeekToPlayer(target);
+      setResumeHint(`Resuming from ${formatTime(target)}`);
+    };
+  }, [commitSeekToPlayer, initialPositionSeconds]);
+
   /* ─── Quality ─── */
 
   const setQuality = useCallback(
@@ -1122,6 +1148,7 @@ export default function ProtectedVideoEmbed({ videoUrl, title, videoId }: Protec
         if (data.event === 'ready' && iframe?.contentWindow) {
           playerReadyRef.current = true;
           setPlayerError(null);
+          applyInitialSeekOnceRef.current();
           ['play', 'pause', 'timeupdate', 'qualitychange', 'playbackratechange', 'volumechange', 'fullscreenchange', 'error', 'bufferstart', 'bufferend', 'texttrackchange'].forEach((evt) => {
             iframe.contentWindow?.postMessage(
               JSON.stringify({ method: 'addEventListener', value: evt }),
@@ -1324,6 +1351,7 @@ export default function ProtectedVideoEmbed({ videoUrl, title, videoId }: Protec
 
         if (data.event === 'onReady') {
           playerReadyRef.current = true;
+          applyInitialSeekOnceRef.current();
           iframe?.contentWindow?.postMessage(
             JSON.stringify({ event: 'listening', id: iframe?.id || '' }),
             'https://www.youtube.com',
@@ -1440,10 +1468,19 @@ export default function ProtectedVideoEmbed({ videoUrl, title, videoId }: Protec
     playerReadyRef.current = false;
     pendingSeekTargetRef.current = null;
     pendingSeekUntilRef.current = 0;
-    setCurrentTime(0);
+    initialSeekAppliedRef.current = false;
+    const resumeAt =
+      initialPositionSeconds != null &&
+      Number.isFinite(initialPositionSeconds) &&
+      initialPositionSeconds > 1
+        ? initialPositionSeconds
+        : 0;
+    setCurrentTime(resumeAt);
+    currentTimeRef.current = resumeAt;
     setDuration(0);
     setIsPlaying(false);
-  }, [embedSrc, directVideoSrc]);
+    setResumeHint(resumeAt > 1 ? `Resuming from ${formatTime(resumeAt)}` : null);
+  }, [embedSrc, directVideoSrc, initialPositionSeconds]);
 
   useEffect(() => {
     currentSpeedRef.current = currentSpeed;
@@ -1473,6 +1510,7 @@ export default function ProtectedVideoEmbed({ videoUrl, title, videoId }: Protec
     const onLoadedMetadata = () => {
       setDuration(video.duration || 0);
       video.playbackRate = currentSpeedRef.current;
+      applyInitialSeekOnceRef.current();
     };
     const onTimeUpdate = () => {
       if (!isSeeking) setCurrentTime(video.currentTime);
@@ -1971,6 +2009,14 @@ export default function ProtectedVideoEmbed({ videoUrl, title, videoId }: Protec
             <p className="text-white font-display font-bold mb-2">Video unavailable</p>
             <p className="text-white/80 text-sm font-sans">{playerError}</p>
           </div>
+        </div>
+      )}
+
+      {resumeHint && !playerError && (
+        <div className="absolute top-3 left-1/2 z-30 -translate-x-1/2 pointer-events-none">
+          <span className="rounded-sm bg-black/75 px-3 py-1.5 font-mono text-[11px] text-white/90">
+            {resumeHint}
+          </span>
         </div>
       )}
 

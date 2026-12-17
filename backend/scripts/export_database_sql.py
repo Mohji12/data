@@ -107,20 +107,29 @@ SYSTEM_DATABASES = frozenset(
 )
 
 
-def _connect(settings: Any, *, database: str | None = None) -> pymysql.connections.Connection:
-    return pymysql.connect(
-        host=settings.db_host,
-        port=settings.db_port,
-        user=settings.db_user,
-        password=settings.db_password,
-        database=database if database is not None else settings.db_name,
-        charset="utf8mb4",
-        cursorclass=pymysql.cursors.Cursor,
-    )
+def _connect(
+    settings: Any,
+    *,
+    database: str | None = None,
+    use_default_database: bool = True,
+) -> pymysql.connections.Connection:
+    kwargs: dict[str, Any] = {
+        "host": settings.db_host,
+        "port": settings.db_port,
+        "user": settings.db_user,
+        "password": settings.db_password,
+        "charset": "utf8mb4",
+        "cursorclass": pymysql.cursors.Cursor,
+    }
+    if database is not None:
+        kwargs["database"] = database
+    elif use_default_database and settings.db_name:
+        kwargs["database"] = settings.db_name
+    return pymysql.connect(**kwargs)
 
 
 def list_databases(settings: Any, *, include_system: bool = False) -> list[str]:
-    conn = _connect(settings, database=None)
+    conn = _connect(settings, use_default_database=False)
     try:
         with conn.cursor() as cur:
             cur.execute("SHOW DATABASES")

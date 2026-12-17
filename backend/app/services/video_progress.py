@@ -10,11 +10,17 @@ from sqlalchemy.orm import Session
 
 from app.models import FolderMaster, QuizExam, User, UserExam, UserVideoProgress, Video
 from app.services.batch_match import find_in_set_sql
+from app.services.uploads import public_video_thumbnail_url
 
 # A video counts as "watched" once cumulative play time reaches this threshold.
 WATCHED_THRESHOLD_SECONDS = 600
 # Reject oversized heartbeat deltas (client sends ~15s; allow small clock skew).
 MAX_DELTA_SECONDS = 30
+
+CONTINUE_MIN_POSITION_SECONDS = 30
+COMPLETE_NEAR_END_SECONDS = 45
+COMPLETE_PERCENT = 0.92
+CONTINUE_WATCHING_LIMIT = 12
 
 
 def clamp_delta_seconds(delta: float | int | None) -> int:
@@ -33,6 +39,58 @@ def is_video_watched(watched_seconds: int | None, *, threshold: int = WATCHED_TH
     return int(watched_seconds or 0) >= threshold
 
 
+def _float_or_none(value: float | int | None) -> float | None:
+    if value is None:
+        return None
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    if v <= 0 or not (v == v):  # NaN
+        return None
+    return v
+
+
+def is_continue_watching_eligible(
+    last_position_seconds: float | int | None,
+    duration_seconds: float | int | None,
+    *,
+    min_position: float = CONTINUE_MIN_POSITION_SECONDS,
+    near_end_seconds: float = COMPLETE_NEAR_END_SECONDS,
+    complete_percent: float = COMPLETE_PERCENT,
+) -> bool:
+    pos = _float_or_none(last_position_seconds)
+    if pos is None or pos < min_position:
+        return False
+    dur = _float_or_none(duration_seconds)
+    if dur is None or dur < 60:
+        return True
+    if pos >= dur - near_end_seconds:
+        return False
+    if pos / dur >= complete_percent:
+        return False
+    return True
+
+
+def progress_percent(
+    last_position_seconds: float | int | None,
+    duration_seconds: float | int | None,
+) -> int | None:
+    if last_position_seconds is None:
+        return None
+    try:
+        pos = float(last_position_seconds)
+    except (TypeError, ValueError):
+        return None
+    if pos < 0:
+        return None
+    dur = _float_or_none(duration_seconds)
+    if dur is None or dur <= 0:
+        return None
+    pct = int(round((pos / dur) * 100))
+    return max(0, min(100, pct))
+
+
 def hours_from_seconds(total_seconds: int | None) -> float:
     secs = max(0, int(total_seconds or 0))
     return round(secs / 3600.0, 1)
@@ -44,6 +102,93 @@ def watched_minutes_from_seconds(seconds: int | None) -> float:
 
 def folder_remaining(total: int, watched: int) -> int:
     return max(0, int(total) - int(watched))
+
+
+def progress_fields_from_row(prog: UserVideoProgress | None) -> dict:
+    if prog is None:
+        return {
+            "last_position_seconds": None,
+            "duration_seconds": None,
+            "progress_percent": None,
+        }
+    last = prog.last_position_seconds
+    dur = prog.duration_seconds
+    return {
+        "last_position_seconds": last,
+        "duration_seconds": dur,
+        "progress_percent": progress_percent(last, dur),
+    }
+
+
+def _first_folder_id_and_name(
+    db: Session, folder_csv: str | None
+) -> tuple[Optional[int], Optional[str]]:
+    for fid in _parse_folder_ids(folder_csv):
+        fm = db.query(FolderMaster).filter(FolderMaster.id == fid).first()
+        if fm:
+            return fid, (fm.name or "").strip() or None
+        return fid, None
+    return None, None
+
+
+def _video_in_mcq_folders(video: Video, mcq_folder_ids: set[int]) -> bool:
+    if not mcq_folder_ids:
+        return False
+    return bool(set(_parse_folder_ids(video.folder)) & mcq_folder_ids)
+
+
+def build_continue_watching_list(
+    db: Session,
+    user: User,
+    *,
+    limit: int = CONTINUE_WATCHING_LIMIT,
+    video_scope: str = "full",
+    mcq_folder_ids: set[int] | None = None,
+) -> list[dict]:
+    subscription = (user.subscription or "").strip()
+    if not subscription:
+        return []
+
+    rows = (
+        db.query(UserVideoProgress, Video)
+        .join(Video, Video.id == UserVideoProgress.video_id)
+        .filter(
+            UserVideoProgress.user_id == user.id,
+            *_accessible_video_filters(subscription),
+        )
+        .order_by(UserVideoProgress.updated_at.desc())
+        .limit(max(limit * 4, 24))
+        .all()
+    )
+
+    items: list[dict] = []
+    for prog, video in rows:
+        if video_scope == "mcq":
+            if not _video_in_mcq_folders(video, mcq_folder_ids or set()):
+                continue
+        if not is_continue_watching_eligible(
+            prog.last_position_seconds, prog.duration_seconds
+        ):
+            continue
+        folder_id, folder_name = _first_folder_id_and_name(db, video.folder)
+        pos = float(prog.last_position_seconds or 0)
+        dur = prog.duration_seconds
+        items.append(
+            {
+                "video_id": int(video.id),
+                "title": (video.title or "").strip() or f"Video #{video.id}",
+                "folder_id": folder_id,
+                "folder_name": folder_name,
+                "thumbnail_url": public_video_thumbnail_url(video.image),
+                "last_position_seconds": pos,
+                "duration_seconds": dur,
+                "progress_percent": progress_percent(pos, dur),
+                "updated_at": prog.updated_at,
+            }
+        )
+        if len(items) >= limit:
+            break
+    return items
 
 
 def _parse_folder_ids(folder_csv: str | None) -> list[int]:
@@ -130,6 +275,19 @@ def build_admin_user_video_analytics(db: Session, user_id: int) -> dict:
     return {**summary, "videos": videos}
 
 
+def _merge_duration_seconds(
+    existing: float | None,
+    incoming: float | int | None,
+) -> float | None:
+    new_val = _float_or_none(incoming)
+    if new_val is None:
+        return existing
+    old = _float_or_none(existing)
+    if old is None:
+        return new_val
+    return max(old, new_val)
+
+
 def upsert_watch_progress(
     db: Session,
     *,
@@ -137,6 +295,7 @@ def upsert_watch_progress(
     video_id: int,
     delta_seconds: float | int | None,
     position_seconds: float | int | None = None,
+    duration_seconds: float | int | None = None,
 ) -> UserVideoProgress:
     delta = clamp_delta_seconds(delta_seconds)
     row = (
@@ -154,6 +313,7 @@ def upsert_watch_progress(
             video_id=video_id,
             watched_seconds=delta,
             last_position_seconds=float(position_seconds) if position_seconds is not None else None,
+            duration_seconds=_merge_duration_seconds(None, duration_seconds),
             created_at=now,
             updated_at=now,
         )
@@ -165,6 +325,9 @@ def upsert_watch_progress(
                 row.last_position_seconds = float(position_seconds)
             except (TypeError, ValueError):
                 pass
+        merged_dur = _merge_duration_seconds(row.duration_seconds, duration_seconds)
+        if merged_dur is not None:
+            row.duration_seconds = merged_dur
         row.updated_at = now
     db.commit()
     db.refresh(row)

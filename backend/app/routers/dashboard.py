@@ -6,10 +6,12 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import User, UserPackagePayment
+from app.models import FolderMaster, User, UserPackagePayment
 from app.schemas import (
     AssistantMessageRequest,
     AssistantMessageResponse,
+    ContinueWatchingItem,
+    ContinueWatchingResponse,
     DashboardPaymentItem,
     DashboardProfile,
     DashboardProfileUpdateRequest,
@@ -26,9 +28,11 @@ from app.services.access import (
     get_extension_offer,
     get_subscription_period_for_profile,
     is_certificate_only_user,
+    video_access_scope,
 )
+from app.services.batch_match import find_in_set_sql
 from app.services.student_assistant import answer_student
-from app.services.video_progress import build_dashboard_stats
+from app.services.video_progress import build_continue_watching_list, build_dashboard_stats
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -95,6 +99,38 @@ def dashboard_assistant(
 ) -> AssistantMessageResponse:
     """Course, progress, and scores for the logged-in student only."""
     return AssistantMessageResponse(**answer_student(db, current_user, payload.message))
+
+
+def _mcq_folder_ids_for_user(db: Session, subscription: str) -> set[int]:
+    rows = (
+        db.query(FolderMaster.id, FolderMaster.name)
+        .filter(
+            FolderMaster.status == "1",
+            find_in_set_sql(FolderMaster.batch, subscription),
+        )
+        .all()
+    )
+    return {int(fid) for fid, name in rows if "mcq" in (name or "").lower()}
+
+
+@router.get("/continue-watching", response_model=ContinueWatchingResponse)
+def dashboard_continue_watching(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ContinueWatchingResponse:
+    can_video, _ = can_access_video_library(db, current_user)
+    if not can_video:
+        return ContinueWatchingResponse(items=[])
+    scope = video_access_scope(db, current_user) or "full"
+    subscription = (current_user.subscription or "").strip()
+    mcq_ids = _mcq_folder_ids_for_user(db, subscription) if scope == "mcq" else set()
+    raw = build_continue_watching_list(
+        db,
+        current_user,
+        video_scope=scope,
+        mcq_folder_ids=mcq_ids,
+    )
+    return ContinueWatchingResponse(items=[ContinueWatchingItem(**row) for row in raw])
 
 
 @router.get("/stats", response_model=DashboardStats)

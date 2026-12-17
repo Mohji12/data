@@ -91,6 +91,11 @@ export default function VideoDetail() {
               videoUrl={video.video_url}
               title={video.title}
               videoId={typeof video.id === 'number' ? video.id : Number(id)}
+              initialPositionSeconds={
+                typeof video.last_position_seconds === 'number'
+                  ? video.last_position_seconds
+                  : null
+              }
             />
           </div>
           <h1 className="font-display font-bold text-2xl text-slate mb-2">{video.title}</h1>

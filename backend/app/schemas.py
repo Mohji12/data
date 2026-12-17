@@ -261,6 +261,9 @@ class VideoDetail(BaseModel):
     thumbnail_url: Optional[str] = None
     video_url: Optional[str] = None
     upload_date: Optional[datetime] = None
+    last_position_seconds: Optional[float] = None
+    duration_seconds: Optional[float] = None
+    progress_percent: Optional[int] = None
 
 
 class VideoQuestionCreate(BaseModel):
@@ -275,6 +278,7 @@ class VideoQuestionCreateResponse(BaseModel):
 class VideoProgressRequest(BaseModel):
     delta_seconds: float = 0
     position_seconds: Optional[float] = None
+    duration_seconds: Optional[float] = None
 
 
 class VideoProgressResponse(BaseModel):
@@ -282,6 +286,22 @@ class VideoProgressResponse(BaseModel):
     watched_seconds: int
     last_position_seconds: Optional[float] = None
     is_watched: bool
+
+
+class ContinueWatchingItem(BaseModel):
+    video_id: int
+    title: str
+    folder_id: Optional[int] = None
+    folder_name: Optional[str] = None
+    thumbnail_url: Optional[str] = None
+    last_position_seconds: float = 0.0
+    duration_seconds: Optional[float] = None
+    progress_percent: Optional[int] = None
+    updated_at: Optional[datetime] = None
+
+
+class ContinueWatchingResponse(BaseModel):
+    items: list[ContinueWatchingItem] = []
 
 
 class DashboardStats(BaseModel):
