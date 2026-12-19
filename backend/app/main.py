@@ -219,6 +219,8 @@ app.add_middleware(
         r"https?://(localhost|127\.0\.0\.1)(:\d+)?"
         r"|https://.*\.amplifyapp\.com"
         r"|https://.*\.vercel\.app"
+        # Admin may be served from www / apex / new while API is on new.* or api.*
+        r"|https://([\w-]+\.)*harishcriticalcareclasses\.com"
     ),
     allow_credentials=True,
     allow_methods=["*"],

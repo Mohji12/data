@@ -10,6 +10,12 @@ Template **newone** needs a **public HTTPS** header image URL for Meta/WapBlaste
 
 (same path as `scripts/deploy-production.sh` / `APP_ROOT`).
 
+## CORS (admin on a different host than the API)
+
+If users open admin at `https://harishcriticalcareclasses.com` but `VITE_API_URL` points to `https://new.harishcriticalcareclasses.com`, the API must allow that origin.
+
+In `backend/.env` include all site hostnames in `CORS_ORIGINS` (apex, `www`, `new`, `api`). After deploy, API also allows `*.harishcriticalcareclasses.com` via regex.
+
 ## Environment (server `backend/.env`)
 
 | Variable | EC2 typical value |
