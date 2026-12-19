@@ -5,7 +5,8 @@ import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -197,13 +198,46 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Mock Test Backend", lifespan=lifespan)
 
 
-@app.exception_handler(OperationalError)
-async def _db_operational_error_handler(request: Request, exc: OperationalError):
-    logging.getLogger(__name__).warning("Database unavailable: %s", exc)
-    headers = cors_response_headers(
+def _cors_for_request(request: Request) -> dict[str, str]:
+    return cors_response_headers(
         request.headers.get("origin"),
         extra_origins=get_settings().cors_origins,
     )
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error_with_cors(request: Request, exc: RequestValidationError) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={"detail": exc.errors()},
+        headers=_cors_for_request(request),
+    )
+
+
+@app.exception_handler(HTTPException)
+async def _http_exception_with_cors(request: Request, exc: HTTPException) -> JSONResponse:
+    headers = dict(exc.headers or {})
+    headers.update(_cors_for_request(request))
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail},
+        headers=headers,
+    )
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_with_cors(request: Request, exc: Exception) -> JSONResponse:
+    logging.getLogger(__name__).exception("Unhandled error: %s", exc)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error. Check API logs on the server."},
+        headers=_cors_for_request(request),
+    )
+
+
+@app.exception_handler(OperationalError)
+async def _db_operational_error_handler(request: Request, exc: OperationalError):
+    logging.getLogger(__name__).warning("Database unavailable: %s", exc)
     return JSONResponse(
         status_code=503,
         content={
@@ -212,7 +246,7 @@ async def _db_operational_error_handler(request: Request, exc: OperationalError)
                 "and MySQL firewall, then refresh or restart the API."
             )
         },
-        headers=headers,
+        headers=_cors_for_request(request),
     )
 
 
@@ -247,7 +281,15 @@ async def _harish_cors_preflight_and_errors(request: Request, call_next):
         cors["Access-Control-Allow-Headers"] = req_headers
         return Response(status_code=204, headers=cors)
 
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        logging.getLogger(__name__).exception("Request failed before response")
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Internal server error. Check API logs on the server."},
+            headers=cors,
+        )
     if cors and not response.headers.get("access-control-allow-origin"):
         for key, value in cors.items():
             response.headers[key] = value

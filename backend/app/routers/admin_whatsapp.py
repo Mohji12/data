@@ -127,7 +127,16 @@ def save_whatsapp_template(payload: WhatsAppTemplatePayload, db: Session = Depen
 @router.post("/upload-image")
 async def upload_whatsapp_image(request: Request, file: UploadFile = File(...)) -> dict:
     """Store an image on the server for WhatsApp campaigns (max 5MB, JPG/PNG/WEBP)."""
-    saved = save_whatsapp_image(file)
+    import logging
+
+    log = logging.getLogger(__name__)
+    try:
+        saved = save_whatsapp_image(file)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.exception("WhatsApp image upload failed")
+        raise HTTPException(status_code=500, detail=f"Image upload failed: {exc}") from exc
     if saved.storage == "cloudinary" and saved.public_url:
         from app.services.uploads import validate_public_https_media_url
 

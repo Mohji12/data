@@ -222,20 +222,15 @@ def save_whatsapp_image(file: UploadFile) -> WhatsAppImageSaveResult:
             secure_url = upload_image_bytes(
                 content,
                 folder=settings.whatsapp_header_cloudinary_folder,
-                public_id=f"{settings.whatsapp_header_cloudinary_folder}/{file_id.replace('.', '_')}",
+            )
+            return WhatsAppImageSaveResult(
+                filename=file_id,
+                public_url=secure_url,
+                storage="cloudinary",
+                relative_path=None,
             )
         except Exception as exc:
-            logger.exception("Cloudinary WhatsApp header upload failed")
-            raise HTTPException(
-                status_code=502,
-                detail=f"Cloudinary image upload failed: {exc}. Check CLOUDINARY_* env on the API host.",
-            ) from exc
-        return WhatsAppImageSaveResult(
-            filename=file_id,
-            public_url=secure_url,
-            storage="cloudinary",
-            relative_path=None,
-        )
+            logger.warning("Cloudinary WhatsApp header upload failed, saving to disk: %s", exc)
 
     d = whatsapp_image_upload_dir()
     os.makedirs(d, exist_ok=True)
@@ -370,19 +365,27 @@ def resolve_reachable_whatsapp_image_public_url(
                 detail="API_PUBLIC_BASE_URL must be a public HTTPS URL for template header images.",
             ) from None
 
-    errors: list[str] = []
+    on_disk = whatsapp_image_path(filename).is_file()
+    req_base = public_https_base_from_request(request)
+    if on_disk and req_base:
+        # EC2/nginx serves this host → uvicorn; skip hairpin self-HTTP checks (often fail from inside).
+        trusted = f"{req_base.rstrip('/')}/upload/whatsapp/{Path(filename).name}"
+        return trusted, True, candidates
+
     for url in candidates:
         try:
             validate_public_https_media_url(url)
             return url, True, candidates
-        except HTTPException as exc:
-            errors.append(f"{url} ({exc.detail})")
+        except HTTPException:
+            continue
+        except Exception as exc:
+            logger.warning("WhatsApp header URL check failed for %s: %s", url, exc)
+            continue
 
-    primary = candidates[0]
-    on_disk = whatsapp_image_path(filename).is_file()
+    primary = candidates[0] if candidates else whatsapp_image_public_url(filename)
     if on_disk:
         logger.warning(
-            "WhatsApp header %s is on disk but no public URL responded OK (tried %s)",
+            "WhatsApp header %s is on disk but public URL check failed (tried %s)",
             filename,
             candidates,
         )
