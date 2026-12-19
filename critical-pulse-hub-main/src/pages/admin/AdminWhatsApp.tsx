@@ -799,7 +799,7 @@ export default function AdminWhatsApp() {
                   onClick={() => setWapFields({ ...NEWONE_SUGGESTED_FIELDS })}
                   className="text-[11px] font-semibold text-mint hover:underline"
                 >
-                  Reset {{2}}–{{8}} to suggested enquiry text
+                  Reset {'{{2}}'}–{'{{8}}'} to suggested enquiry text
                 </button>
                 <div>
                   <label className="font-mono text-[10px] text-ink-faint uppercase tracking-wide">Language</label>
