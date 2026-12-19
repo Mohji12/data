@@ -36,6 +36,7 @@ type UploadedWhatsAppImage = {
   public_url: string | null;
   public_url_reachable?: boolean;
   public_url_candidates?: string[];
+  storage?: 'disk' | 'cloudinary';
 };
 
 type ContactListRow = {
@@ -312,8 +313,12 @@ export default function AdminWhatsApp() {
         body: fd,
       })) as UploadedWhatsAppImage;
       setUploadedImage(res);
-      if (res.public_url_reachable) {
-        toast.success('Header image is public — safe to use for template send');
+      if (res.storage === 'cloudinary' || res.public_url_reachable) {
+        toast.success(
+          res.storage === 'cloudinary'
+            ? 'Header image hosted on Cloudinary — safe for WhatsApp templates'
+            : 'Header image is public — safe to use for template send',
+        );
       } else {
         toast.error(
           'Image saved on this API server, but Meta cannot download it at the public URL (often HTTP 404). Upload from production admin or paste a hosted HTTPS link under Header image URL.',
@@ -340,6 +345,7 @@ export default function AdminWhatsApp() {
     const override = headerImageUrlOverride.trim();
     if (override) return override;
     if (!uploadedImage) return null;
+    if (uploadedImage.storage === 'cloudinary' && uploadedImage.public_url) return uploadedImage.public_url;
     if (uploadedImage.public_url_reachable && uploadedImage.public_url) return uploadedImage.public_url;
     return resolveWhatsAppUploadUrl(uploadedImage.relative_path);
   })();

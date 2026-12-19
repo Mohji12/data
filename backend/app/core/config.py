@@ -184,6 +184,14 @@ class Settings:
         self.whatsapp_contact_upload_max_rows: int = max(
             1, int(os.getenv("WHATSAPP_CONTACT_UPLOAD_MAX_ROWS", "5000"))
         )
+        # Lambda has no durable disk — prefer Cloudinary for template header images when configured.
+        self.whatsapp_header_use_cloudinary: bool = os.getenv(
+            "WHATSAPP_HEADER_USE_CLOUDINARY", "true"
+        ).lower() in ("1", "true", "yes")
+        self.whatsapp_header_cloudinary_folder: str = (
+            os.getenv("WHATSAPP_HEADER_CLOUDINARY_FOLDER", "whatsapp-headers").strip().strip("/")
+            or "whatsapp-headers"
+        )
         self.zeptomail_webhook_auth_key: str = os.getenv("ZEPTOMAIL_WEBHOOK_AUTH_KEY", "").strip()
         self.zeptomail_webhook_authorization_header: str = (
             os.getenv("ZEPTOMAIL_WEBHOOK_AUTHORIZATION_HEADER", "Authorization").strip() or "Authorization"

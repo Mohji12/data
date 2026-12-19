@@ -10,6 +10,16 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+def cloudinary_configured() -> bool:
+    url = (os.getenv("CLOUDINARY_URL") or "").strip()
+    if url:
+        return True
+    cloud_name = (os.getenv("CLOUDINARY_CLOUD_NAME") or "").strip()
+    api_key = (os.getenv("CLOUDINARY_API_KEY") or "").strip()
+    api_secret = (os.getenv("CLOUDINARY_API_SECRET") or "").strip()
+    return bool(cloud_name and api_key and api_secret)
+
+
 def configure_cloudinary() -> None:
     import cloudinary
 
@@ -57,6 +67,32 @@ def upload_raw_file(
     logger.info("Cloudinary upload %s (folder=%s)", path.name, folder)
     result = cloudinary.uploader.upload(str(path), **options)
     return result
+
+
+def upload_image_bytes(
+    content: bytes,
+    *,
+    folder: str = "whatsapp-headers",
+    public_id: str | None = None,
+) -> str:
+    """Upload image bytes; returns HTTPS secure_url suitable for WhatsApp template headers."""
+    import cloudinary.uploader
+
+    configure_cloudinary()
+    options: dict[str, Any] = {
+        "folder": folder.strip("/"),
+        "resource_type": "image",
+        "unique_filename": True,
+        "overwrite": False,
+    }
+    if public_id:
+        options["public_id"] = public_id.strip("/")
+    logger.info("Cloudinary image upload (folder=%s, %s bytes)", folder, len(content))
+    result = cloudinary.uploader.upload(content, **options)
+    url = str(result.get("secure_url") or "").strip()
+    if not url:
+        raise RuntimeError("Cloudinary upload did not return secure_url")
+    return url
 
 
 def delete_resources_by_prefix(*, folder: str, name_prefix: str, keep_newest: int) -> int:

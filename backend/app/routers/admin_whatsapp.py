@@ -127,15 +127,29 @@ def save_whatsapp_template(payload: WhatsAppTemplatePayload, db: Session = Depen
 @router.post("/upload-image")
 async def upload_whatsapp_image(request: Request, file: UploadFile = File(...)) -> dict:
     """Store an image on the server for WhatsApp campaigns (max 5MB, JPG/PNG/WEBP)."""
-    filename = save_whatsapp_image(file)
-    relative_path = f"/upload/whatsapp/{filename}"
-    public_url, reachable, candidates = resolve_reachable_whatsapp_image_public_url(filename, request)
+    saved = save_whatsapp_image(file)
+    if saved.storage == "cloudinary" and saved.public_url:
+        from app.services.uploads import validate_public_https_media_url
+
+        validate_public_https_media_url(saved.public_url)
+        return {
+            "filename": saved.filename,
+            "relative_path": saved.relative_path,
+            "public_url": saved.public_url,
+            "public_url_reachable": True,
+            "public_url_candidates": [saved.public_url],
+            "storage": "cloudinary",
+        }
+
+    relative_path = saved.relative_path or f"/upload/whatsapp/{saved.filename}"
+    public_url, reachable, candidates = resolve_reachable_whatsapp_image_public_url(saved.filename, request)
     return {
-        "filename": filename,
+        "filename": saved.filename,
         "relative_path": relative_path,
         "public_url": public_url,
         "public_url_reachable": reachable,
         "public_url_candidates": candidates,
+        "storage": "disk",
     }
 
 

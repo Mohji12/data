@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import logging
 import os
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
+
+logger = logging.getLogger(__name__)
 from urllib.parse import urlparse
 
 from fastapi import HTTPException, Request, UploadFile
@@ -183,18 +187,61 @@ def whatsapp_image_upload_dir() -> Path:
     return Path(__file__).resolve().parent.parent.parent / "uploads" / "whatsapp"
 
 
-def save_whatsapp_image(file: UploadFile) -> str:
+@dataclass(frozen=True)
+class WhatsAppImageSaveResult:
+    filename: str
+    public_url: str | None = None
+    storage: Literal["disk", "cloudinary"] = "disk"
+    relative_path: str | None = None
+
+
+def _whatsapp_header_cloudinary_enabled() -> bool:
+    settings = get_settings()
+    if not settings.whatsapp_header_use_cloudinary:
+        return False
+    from app.services.cloudinary_storage import cloudinary_configured
+
+    return cloudinary_configured()
+
+
+def save_whatsapp_image(file: UploadFile) -> WhatsAppImageSaveResult:
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in {".jpg", ".jpeg", ".png", ".webp"}:
         raise HTTPException(status_code=400, detail="Unsupported image type. Use JPG, PNG, or WEBP.")
     content = file.file.read()
     if len(content) > MAX_FILE_BYTES:
         raise HTTPException(status_code=400, detail="Image exceeds 5MB limit")
+
+    file_id = f"{uuid.uuid4().hex}{suffix}"
+
+    if _whatsapp_header_cloudinary_enabled():
+        from app.services.cloudinary_storage import upload_image_bytes
+
+        settings = get_settings()
+        try:
+            secure_url = upload_image_bytes(
+                content,
+                folder=settings.whatsapp_header_cloudinary_folder,
+                public_id=f"{settings.whatsapp_header_cloudinary_folder}/{file_id.replace('.', '_')}",
+            )
+        except Exception as exc:
+            logger.exception("Cloudinary WhatsApp header upload failed")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Cloudinary image upload failed: {exc}. Check CLOUDINARY_* env on the API host.",
+            ) from exc
+        return WhatsAppImageSaveResult(
+            filename=file_id,
+            public_url=secure_url,
+            storage="cloudinary",
+            relative_path=None,
+        )
+
     d = whatsapp_image_upload_dir()
     os.makedirs(d, exist_ok=True)
-    filename = f"{uuid.uuid4().hex}{suffix}"
-    (d / filename).write_bytes(content)
-    return filename
+    (d / file_id).write_bytes(content)
+    rel = f"/upload/whatsapp/{file_id}"
+    return WhatsAppImageSaveResult(filename=file_id, storage="disk", relative_path=rel)
 
 
 def whatsapp_image_path(filename: str) -> Path:
