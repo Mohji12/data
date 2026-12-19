@@ -5,7 +5,7 @@ from typing import Literal
 
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
@@ -17,7 +17,7 @@ from app.core.redis_client import redis_enabled
 from app.db import get_db
 from app.models import Admin, Audit, Option
 from app.services.access import get_option_value
-from app.services.uploads import save_whatsapp_image
+from app.services.uploads import resolve_reachable_whatsapp_image_public_url, save_whatsapp_image
 from app.services.wapblaster import create_contact, get_account, wapblaster_configured
 from app.services.wapblaster_bulk_dispatch import (
     WapBlasterBulkSendPayload,
@@ -91,6 +91,11 @@ def get_whatsapp_template(db: Session = Depends(get_db)):
         "wapblaster_default_template_name": settings.wapblaster_default_template_name,
         "wapblaster_default_template_language": settings.wapblaster_default_template_language,
         "meta_configured": bool(settings.whatsapp_api_key and settings.whatsapp_phone_number_id),
+        "api_public_base_url": (
+            settings.api_public_base_url
+            if (settings.api_public_base_url or "").lower().startswith("https://")
+            else None
+        ),
     }
 
 
@@ -120,17 +125,17 @@ def save_whatsapp_template(payload: WhatsAppTemplatePayload, db: Session = Depen
 
 
 @router.post("/upload-image")
-async def upload_whatsapp_image(file: UploadFile = File(...)) -> dict:
+async def upload_whatsapp_image(request: Request, file: UploadFile = File(...)) -> dict:
     """Store an image on the server for WhatsApp campaigns (max 5MB, JPG/PNG/WEBP)."""
     filename = save_whatsapp_image(file)
-    settings = get_settings()
-    base = (settings.api_public_base_url or "").strip().rstrip("/")
     relative_path = f"/upload/whatsapp/{filename}"
-    public_url = f"{base}{relative_path}" if base else None
+    public_url, reachable, candidates = resolve_reachable_whatsapp_image_public_url(filename, request)
     return {
         "filename": filename,
         "relative_path": relative_path,
         "public_url": public_url,
+        "public_url_reachable": reachable,
+        "public_url_candidates": candidates,
     }
 
 
@@ -173,6 +178,12 @@ def wapblaster_status():
         "account_unavailable": False,
         "error": None,
     }
+    settings = get_settings()
+    out["api_public_base_url"] = (
+        settings.api_public_base_url
+        if (settings.api_public_base_url or "").lower().startswith("https://")
+        else None
+    )
     if not configured:
         return out
     # Optional usage/plan endpoint — often missing on WapBlaster (HTML 404); send API still works.

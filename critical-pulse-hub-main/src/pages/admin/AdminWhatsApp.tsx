@@ -16,7 +16,7 @@ import {
   Upload,
   FileDown,
 } from 'lucide-react';
-import { resolvePublicUploadUrl } from '@/lib/apiBase';
+import { getWhatsAppUploadBaseUrl, resolvePublicUploadUrl, resolveWhatsAppUploadUrl } from '@/lib/apiBase';
 
 type BatchRow = { id: number; name: string; status: string };
 
@@ -34,6 +34,8 @@ type UploadedWhatsAppImage = {
   filename: string;
   relative_path: string;
   public_url: string | null;
+  public_url_reachable?: boolean;
+  public_url_candidates?: string[];
 };
 
 type ContactListRow = {
@@ -151,7 +153,7 @@ export default function AdminWhatsApp() {
   const queryClient = useQueryClient();
 
   // Fetch template from backend
-  useQuery({
+  const { data: whatsappTemplateConfig } = useQuery({
     queryKey: ['whatsappTemplate'],
     queryFn: async () => {
       const res = await apiClient('/admin/whatsapp/template');
@@ -310,7 +312,14 @@ export default function AdminWhatsApp() {
         body: fd,
       })) as UploadedWhatsAppImage;
       setUploadedImage(res);
-      toast.success('Image saved on server');
+      if (res.public_url_reachable) {
+        toast.success('Header image is public — safe to use for template send');
+      } else {
+        toast.error(
+          'Image saved on this API server, but Meta cannot download it at the public URL (often HTTP 404). Upload from production admin or paste a hosted HTTPS link under Header image URL.',
+          { duration: 12_000 },
+        );
+      }
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Image upload failed');
     } finally {
@@ -318,9 +327,22 @@ export default function AdminWhatsApp() {
     }
   };
 
+  const apiPublicBase =
+    (wapblasterStatus as { api_public_base_url?: string | null } | undefined)?.api_public_base_url ||
+    (whatsappTemplateConfig as { api_public_base_url?: string | null } | undefined)?.api_public_base_url ||
+    getWhatsAppUploadBaseUrl();
+
   const imagePreviewUrl = uploadedImage
-    ? resolvePublicUploadUrl(uploadedImage.public_url || uploadedImage.relative_path)
+    ? resolvePublicUploadUrl(uploadedImage.relative_path) || resolveWhatsAppUploadUrl(uploadedImage.relative_path)
     : null;
+
+  const wapblasterHeaderImageUrl = (() => {
+    const override = headerImageUrlOverride.trim();
+    if (override) return override;
+    if (!uploadedImage) return null;
+    if (uploadedImage.public_url_reachable && uploadedImage.public_url) return uploadedImage.public_url;
+    return resolveWhatsAppUploadUrl(uploadedImage.relative_path);
+  })();
 
   const logWhatsAppAction = async (userId: number) => {
     try {
@@ -490,10 +512,7 @@ export default function AdminWhatsApp() {
         if (!wapblasterTemplate.trim()) {
           throw new Error('Select a WapBlaster template');
         }
-        const headerUrl =
-          headerImageUrlOverride.trim() ||
-          uploadedImage?.public_url ||
-          (uploadedImage?.relative_path ? resolvePublicUploadUrl(uploadedImage.relative_path) : null);
+        const headerUrl = wapblasterHeaderImageUrl;
         if (!headerUrl) {
           throw new Error(
             'This template needs a header image. Upload one under “Attach image”, with API_PUBLIC_BASE_URL set on the server.',
@@ -731,6 +750,15 @@ export default function AdminWhatsApp() {
                 <p className="font-mono text-[9px] text-ink-faint p-2 truncate" title={uploadedImage.filename}>
                   Stored: {uploadedImage.filename}
                 </p>
+                {uploadedImage.public_url_reachable === false && (
+                  <div className="border-t border-border-soft bg-red-50 px-2 py-2 text-[10px] text-red-800 leading-relaxed">
+                    Meta cannot fetch this file at{' '}
+                    <span className="font-mono break-all">{uploadedImage.public_url || apiPublicBase}</span>. Upload
+                    again while signed in to <strong>production</strong> admin (API at{' '}
+                    <span className="font-mono">{apiPublicBase}</span>), or paste any working HTTPS image URL in{' '}
+                    <strong>Header image URL</strong> below.
+                  </div>
+                )}
               </div>
             )}
             <p className="text-[10px] text-ink-faint leading-relaxed">
@@ -836,10 +864,20 @@ export default function AdminWhatsApp() {
                     className="mt-1 w-full bg-chalk-warm border border-border-soft rounded-sm py-2 px-3 text-sm focus:outline-none focus:border-mint"
                   />
                   <p className="text-[10px] text-ink-faint mt-1">
-                    Meta downloads this over HTTPS. Local uploads fail with <strong>404</strong> unless the file is on{' '}
-                    <code className="font-mono">API_PUBLIC_BASE_URL</code> — paste a hosted image URL or deploy the API
-                    and upload there.
+                    Meta downloads from{' '}
+                    <code className="font-mono">{apiPublicBase}/upload/whatsapp/…</code>. If upload shows unreachable,
+                    paste any public HTTPS image URL here (e.g. your site CDN).
                   </p>
+                  {wapblasterHeaderImageUrl && (
+                    <a
+                      href={wapblasterHeaderImageUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-block mt-1 text-[10px] font-semibold text-mint hover:underline"
+                    >
+                      Test header URL in browser
+                    </a>
+                  )}
                 </div>
                 {NEWONE_FIELD_META.map(({ key, label, placeholder }) => (
                   <div key={key}>

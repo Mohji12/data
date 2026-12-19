@@ -46,6 +46,30 @@ export function getResolvedApiBaseForDisplay(): string {
   return `(proxy) → ${getProxyTargetForDisplay()}`;
 }
 
+/**
+ * Base URL for WhatsApp template header images (`/upload/whatsapp/…`).
+ * Meta must fetch these from a public HTTPS host — usually API_PUBLIC_BASE_URL (api.*), not the marketing site.
+ */
+export function getWhatsAppUploadBaseUrl(): string {
+  const wa = String(import.meta.env.VITE_WHATSAPP_UPLOAD_BASE_URL ?? '').trim();
+  if (wa) return wa.replace(/\/$/, '');
+  const api = getApiBaseUrl();
+  if (api && /^https:\/\//i.test(api)) return api;
+  const doc = String(import.meta.env.VITE_DOCUMENT_PUBLIC_BASE_URL ?? '').trim();
+  if (doc) return doc.replace(/\/$/, '');
+  if (typeof window !== 'undefined') return window.location.origin.replace(/\/$/, '');
+  return LOCAL_DEV_API;
+}
+
+export function resolveWhatsAppUploadUrl(pathOrUrl: string | null | undefined): string | null {
+  const s = (pathOrUrl || '').trim();
+  if (!s) return null;
+  if (/^https?:\/\//i.test(s)) return s;
+  const base = getWhatsAppUploadBaseUrl();
+  const path = s.startsWith('/') ? s : `/${s}`;
+  return `${base}${path}`;
+}
+
 /** Public static files mounted on the API (e.g. `/upload/brochures/...`) — prefix API base when the URL is relative. */
 export function resolvePublicUploadUrl(pathOrUrl: string | null | undefined): string | null {
   const s = (pathOrUrl || '').trim();

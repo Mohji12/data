@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
-from fastapi import HTTPException, UploadFile
+from fastapi import HTTPException, Request, UploadFile
 
 from app.core.config import get_settings
 from app.services.s3_storage import s3_uploads_enabled, upload_user_document
@@ -254,6 +254,22 @@ def validate_public_https_media_url(url: str) -> None:
         ) from exc
 
 
+def public_https_base_from_request(request: Request | None) -> str | None:
+    if request is None:
+        return None
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").split(",")[0].strip().lower()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    if not host or proto != "https":
+        return None
+    host_lower = host.lower()
+    if "localhost" in host_lower or "127.0.0.1" in host_lower:
+        return None
+    # Standard HTTPS port — drop :443 from Host if present.
+    if host_lower.endswith(":443"):
+        host = host[:-4]
+    return f"https://{host}"
+
+
 def whatsapp_image_public_url(filename: str) -> str:
     settings = get_settings()
     base = (settings.api_public_base_url or "").strip().rstrip("/")
@@ -267,6 +283,53 @@ def whatsapp_image_public_url(filename: str) -> str:
         )
     fn = Path((filename or "").strip()).name
     return f"{base}/upload/whatsapp/{fn}"
+
+
+def whatsapp_image_public_url_candidates(filename: str, request: Request | None = None) -> list[str]:
+    """HTTPS URLs Meta may use to fetch a stored whatsapp header image (same file on this API host)."""
+    fn = Path((filename or "").strip()).name
+    if not fn:
+        return []
+    rel = f"/upload/whatsapp/{fn}"
+    bases: list[str] = []
+    from_request = public_https_base_from_request(request)
+    if from_request:
+        bases.append(from_request.rstrip("/"))
+    settings = get_settings()
+    configured = (settings.api_public_base_url or "").strip().rstrip("/")
+    if configured.lower().startswith("https://") and configured not in bases:
+        bases.append(configured)
+    return [f"{base}{rel}" for base in bases]
+
+
+def resolve_reachable_whatsapp_image_public_url(
+    filename: str,
+    request: Request | None = None,
+) -> tuple[str, bool, list[str]]:
+    """
+    Pick a public HTTPS URL for a file just saved on this server.
+    Returns (best_url, reachable_by_meta, all_candidates).
+    """
+    candidates = whatsapp_image_public_url_candidates(filename, request)
+    if not candidates:
+        try:
+            return whatsapp_image_public_url(filename), False, []
+        except HTTPException:
+            raise HTTPException(
+                status_code=422,
+                detail="API_PUBLIC_BASE_URL must be a public HTTPS URL for template header images.",
+            ) from None
+
+    errors: list[str] = []
+    for url in candidates:
+        try:
+            validate_public_https_media_url(url)
+            return url, True, candidates
+        except HTTPException as exc:
+            errors.append(f"{url} ({exc.detail})")
+
+    primary = candidates[0]
+    return primary, False, candidates
 
 
 def campaign_image_upload_dir() -> Path:
