@@ -301,6 +301,7 @@ def default_wapblaster_templates() -> list[dict[str, Any]]:
                 "(variables {{2}}–{{3}}, block, {{4}}–{{6}}, {{7}}, then closing)",
                 "Thank you for the enquiry with us.",
                 "{{8}}",
+                "🙂 Thanks for taking a moment to read this message.",
                 "Dr. Harish Mallapura Maheshwarappa",
             ],
         }

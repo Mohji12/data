@@ -823,13 +823,24 @@ export default function AdminWhatsApp() {
                     className="mt-1 w-full bg-chalk-warm border border-border-soft rounded-sm py-2 px-3 text-sm focus:outline-none focus:border-mint"
                   />
                   <p className="text-[10px] text-ink-faint mt-1">
-                    Must match the approved template name in WapBlaster exactly (<strong>newone</strong>). Other
-                    templates (e.g. Sankalp) will show wrong text.
+                    Must match the <strong>approved</strong> template in WapBlaster/Meta exactly. The API only fills{' '}
+                    {'{{1}}'}–{'{{8}}'}; greeting, footer, and sign-off are fixed in Meta.
                   </p>
                 </div>
-                <div className="rounded-sm border border-border-soft bg-chalk-warm p-3 font-sans text-[11px] text-ink-faint leading-relaxed whitespace-pre-wrap">
-                  {`Hello {{1}}  ← recipient name (automatic)\nWe appreciate your enquiry with us!\n\n{{2}}\n{{3}}\n\n{{4}}\n{{5}}\n{{6}}\n\n{{7}}\n\nThank you for the enquiry with us.\n{{8}}\n\nDr. Harish Mallapura Maheshwarappa`}
+                <div className="rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] text-amber-950 leading-relaxed">
+                  <strong>Wrong org name (e.g. Sankalp)?</strong> That text is not from this form — Meta sent a different
+                  approved template. If you see &quot;Dear…&quot;, &quot;Team Sankalp…&quot;, or feedback boilerplate, your{' '}
+                  <strong>template name/language</strong> or WapBlaster WhatsApp account is not the Harish{' '}
+                  <strong>newone</strong> layout. In WapBlaster → Templates, open <strong>newone</strong> (
+                  <strong>en_US</strong>) and confirm the preview matches the box below before sending again.
                 </div>
+                <div className="rounded-sm border border-border-soft bg-chalk-warm p-3 font-sans text-[11px] text-ink-faint leading-relaxed whitespace-pre-wrap">
+                  {`Hello {{1}}  ← recipient name (automatic)\nWe appreciate your enquiry with us!\n\n{{2}}\n{{3}}\n\n{{4}}\n{{5}}\n{{6}}\n\n{{7}}\n\nThank you for the enquiry with us.\n{{8}}\n\n🙂 Thanks for taking a moment to read this message.\nDr. Harish Mallapura Maheshwarappa`}
+                </div>
+                <p className="text-[10px] text-ink-faint">
+                  Only {'{{2}}'}–{'{{8}}'} come from the fields below. Lines like the 🙂 message and Dr. Harish signature
+                  must already be in the Meta template — they cannot be added via the API.
+                </p>
                 <button
                   type="button"
                   onClick={() => setWapFields({ ...NEWONE_SUGGESTED_FIELDS })}
