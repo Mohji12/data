@@ -58,6 +58,7 @@ export async function apiClient(endpoint: string, options: ApiClientOptions = {}
   const response = await fetch(`${getApiBaseUrl()}${endpoint}`, {
     ...fetchOptions,
     headers,
+    mode: 'cors',
   });
 
   if (!response.ok) {

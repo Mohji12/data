@@ -248,8 +248,9 @@ async def _harish_cors_preflight_and_errors(request: Request, call_next):
         return Response(status_code=204, headers=cors)
 
     response = await call_next(request)
-    for key, value in cors.items():
-        response.headers[key] = value
+    if cors and not response.headers.get("access-control-allow-origin"):
+        for key, value in cors.items():
+            response.headers[key] = value
     return response
 
 

@@ -19,6 +19,8 @@ location /admin/ {
 }
 ```
 
+If upload fails with **CORS** in the browser but small GETs work, check nginx **`413 Request Entity Too Large`** on POST (no CORS header on 413). Increase `client_max_body_size` as above and reload nginx.
+
 Do **not** return 404/405 for OPTIONS in nginx — let it reach FastAPI (or add headers below).
 
 ## 2) Optional: CORS at nginx (if API is not updated yet)
