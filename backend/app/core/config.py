@@ -70,24 +70,26 @@ class Settings:
             os.getenv("API_TOKEN_REFRESH_GRACE_HOURS", "12")
         )
         # Comma-separated browser origins allowed for cross-origin API calls (frontend host).
+        from app.core.cors_harish import HARISH_REQUIRED_ORIGINS, merge_harish_cors_origins
+
         _cors = os.getenv("CORS_ORIGINS", "").strip()
         if _cors:
-            self.cors_origins: list[str] = [o.strip().rstrip("/") for o in _cors.split(",") if o.strip()]
+            raw = [o.strip().rstrip("/") for o in _cors.split(",") if o.strip()]
+            self.cors_origins: list[str] = merge_harish_cors_origins(raw)
         else:
-            self.cors_origins = [
-                "https://harishcriticalcareclasses.com",
-                "https://www.harishcriticalcareclasses.com",
-                "https://new.harishcriticalcareclasses.com",
-                "https://api.harishcriticalcareclasses.com",
-                "https://krintixsample.site",
-                "https://data-eta-one.vercel.app",
-                "https://staging.dsuusrdh99pl9.amplifyapp.com",
-                "https://staging.d5w312h4wy6nw.amplifyapp.com",
-                "http://localhost:8080",
-                "http://127.0.0.1:8080",
-                "http://localhost:5173",
-                "http://127.0.0.1:5173",
-            ]
+            self.cors_origins = merge_harish_cors_origins(
+                [
+                    *HARISH_REQUIRED_ORIGINS,
+                    "https://krintixsample.site",
+                    "https://data-eta-one.vercel.app",
+                    "https://staging.dsuusrdh99pl9.amplifyapp.com",
+                    "https://staging.d5w312h4wy6nw.amplifyapp.com",
+                    "http://localhost:8080",
+                    "http://127.0.0.1:8080",
+                    "http://localhost:5173",
+                    "http://127.0.0.1:5173",
+                ]
+            )
         self.payment_gateway_name: str = os.getenv("PAYMENT_GATEWAY_NAME", "razorpay")
         self.payment_key_id: str = os.getenv("PAYMENT_KEY_ID", "")
         self.payment_key_secret: str = os.getenv("PAYMENT_KEY_SECRET", "")

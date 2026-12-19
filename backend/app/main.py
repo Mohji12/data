@@ -5,8 +5,8 @@ import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from mangum import Mangum
@@ -15,6 +15,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.cors_harish import cors_response_headers
 from app.core.redis_client import redis_health
 from app.db import engine, get_db
 from app.models import (
@@ -197,8 +198,12 @@ app = FastAPI(title="Mock Test Backend", lifespan=lifespan)
 
 
 @app.exception_handler(OperationalError)
-async def _db_operational_error_handler(request, exc: OperationalError):
+async def _db_operational_error_handler(request: Request, exc: OperationalError):
     logging.getLogger(__name__).warning("Database unavailable: %s", exc)
+    headers = cors_response_headers(
+        request.headers.get("origin"),
+        extra_origins=get_settings().cors_origins,
+    )
     return JSONResponse(
         status_code=503,
         content={
@@ -207,6 +212,7 @@ async def _db_operational_error_handler(request, exc: OperationalError):
                 "and MySQL firewall, then refresh or restart the API."
             )
         },
+        headers=headers,
     )
 
 
@@ -226,6 +232,26 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _harish_cors_preflight_and_errors(request: Request, call_next):
+    """OPTIONS preflight + CORS on error responses (nginx may not add headers)."""
+    settings = get_settings()
+    origin = request.headers.get("origin")
+    extra = settings.cors_origins
+    cors = cors_response_headers(origin, extra_origins=extra)
+
+    if request.method == "OPTIONS" and cors:
+        req_headers = request.headers.get("access-control-request-headers", "*")
+        cors["Access-Control-Allow-Headers"] = req_headers
+        return Response(status_code=204, headers=cors)
+
+    response = await call_next(request)
+    for key, value in cors.items():
+        response.headers[key] = value
+    return response
+
 
 app.include_router(exams_router)
 app.include_router(auth_router)
