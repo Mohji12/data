@@ -6,10 +6,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from mangum import Mangum
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -29,6 +31,9 @@ from app.models import (
     TestimonialImage,
     UserAccessGrant,
     UserExtensionQuote,
+    WapBlasterContactCache,
+    WhatsAppContactList,
+    WhatsAppContactListEntry,
     WhatsAppWebhookEvent,
 )
 from app.routers.dashboard import router as dashboard_router
@@ -50,6 +55,7 @@ from app.routers.events import router as events_router
 from app.routers.admin_events import router as admin_events_router
 from app.routers.admin_extension_requests import router as admin_extension_requests_router
 from app.routers.whatsapp_webhook import router as whatsapp_webhook_router
+from app.routers.wapblaster_webhook import router as wapblaster_webhook_router
 from app.routers.admin_mail_campaigns import router as admin_mail_router
 from app.routers.mail_track import router as mail_track_router
 from app.routers.mail_zepto_webhook import router as mail_zepto_webhook_router
@@ -143,6 +149,11 @@ async def lifespan(app: FastAPI):
         _ensure_event_registration_fee_columns()
     if settings.auto_create_whatsapp_webhook_table:
         WhatsAppWebhookEvent.__table__.create(bind=engine, checkfirst=True)
+    if settings.auto_create_wapblaster_contact_cache_table:
+        WapBlasterContactCache.__table__.create(bind=engine, checkfirst=True)
+    if settings.auto_create_whatsapp_contact_list_tables:
+        WhatsAppContactList.__table__.create(bind=engine, checkfirst=True)
+        WhatsAppContactListEntry.__table__.create(bind=engine, checkfirst=True)
     MailCampaignTemplate.__table__.create(bind=engine, checkfirst=True)
     MailCampaign.__table__.create(bind=engine, checkfirst=True)
     MailCampaignRecipient.__table__.create(bind=engine, checkfirst=True)
@@ -183,6 +194,21 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Mock Test Backend", lifespan=lifespan)
 
+
+@app.exception_handler(OperationalError)
+async def _db_operational_error_handler(request, exc: OperationalError):
+    logging.getLogger(__name__).warning("Database unavailable: %s", exc)
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": (
+                "Database is temporarily unavailable. Check internet/VPN, DB_HOST, "
+                "and MySQL firewall, then refresh or restart the API."
+            )
+        },
+    )
+
+
 _settings = get_settings()
 app.add_middleware(
     CORSMiddleware,
@@ -217,6 +243,7 @@ app.include_router(events_router)
 app.include_router(admin_events_router)
 app.include_router(admin_extension_requests_router)
 app.include_router(whatsapp_webhook_router)
+app.include_router(wapblaster_webhook_router)
 app.include_router(admin_mail_router)
 app.include_router(mail_track_router)
 app.include_router(mail_zepto_webhook_router)

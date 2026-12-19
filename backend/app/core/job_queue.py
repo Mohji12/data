@@ -78,6 +78,27 @@ def enqueue_mail_send(campaign_id: int, delay_seconds: int = 0):
         return None
 
 
+def enqueue_wapblaster_bulk(admin_id: int, payload_dict: dict[str, Any]):
+    if not redis_enabled():
+        return None
+    try:
+        from rq import Queue
+
+        conn = _rq_connection()
+        conn.ping()
+        queue = Queue("whatsapp", connection=conn)
+        return queue.enqueue(
+            "app.jobs.whatsapp_bulk.run_wapblaster_bulk_job",
+            admin_id,
+            payload_dict,
+            job_timeout=3600,
+            result_ttl=86400,
+        )
+    except Exception as exc:
+        logger.warning("Failed to enqueue WapBlaster bulk job: %s", exc)
+        return None
+
+
 def enqueue_whatsapp_bulk(admin_id: int, payload_dict: dict[str, Any]):
     if not redis_enabled():
         return None

@@ -163,6 +163,27 @@ class Settings:
         self.auto_create_whatsapp_webhook_table: bool = os.getenv(
             "AUTO_CREATE_WHATSAPP_WEBHOOK_TABLE", "true"
         ).lower() in ("1", "true", "yes")
+        # WapBlaster vendor API (www.wapblaster.com/api) — server-side only.
+        self.wapblaster_access_token: str = os.getenv("WAPBLASTER_ACCESS_TOKEN", "").strip()
+        self.wapblaster_vendor_uid: str = os.getenv("WAPBLASTER_VENDOR_UID", "").strip()
+        self.wapblaster_api_base: str = (
+            os.getenv("WAPBLASTER_API_BASE", "https://www.wapblaster.com/api").strip().rstrip("/")
+        )
+        self.wapblaster_default_template_name: str = os.getenv(
+            "WAPBLASTER_DEFAULT_TEMPLATE_NAME", "newone"
+        ).strip() or "newone"
+        self.wapblaster_default_template_language: str = os.getenv(
+            "WAPBLASTER_DEFAULT_TEMPLATE_LANGUAGE", "en_US"
+        ).strip() or "en_US"
+        self.auto_create_wapblaster_contact_cache_table: bool = os.getenv(
+            "AUTO_CREATE_WAPBLASTER_CONTACT_CACHE_TABLE", "true"
+        ).lower() in ("1", "true", "yes")
+        self.auto_create_whatsapp_contact_list_tables: bool = os.getenv(
+            "AUTO_CREATE_WHATSAPP_CONTACT_LIST_TABLES", "true"
+        ).lower() in ("1", "true", "yes")
+        self.whatsapp_contact_upload_max_rows: int = max(
+            1, int(os.getenv("WHATSAPP_CONTACT_UPLOAD_MAX_ROWS", "5000"))
+        )
         self.zeptomail_webhook_auth_key: str = os.getenv("ZEPTOMAIL_WEBHOOK_AUTH_KEY", "").strip()
         self.zeptomail_webhook_authorization_header: str = (
             os.getenv("ZEPTOMAIL_WEBHOOK_AUTHORIZATION_HEADER", "Authorization").strip() or "Authorization"

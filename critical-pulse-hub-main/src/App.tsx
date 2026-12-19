@@ -75,19 +75,7 @@ const AdminMailCampaigns = lazy(() => import('@/pages/admin/mail/AdminMailCampai
 const AdminMailCampaignNew = lazy(() => import('@/pages/admin/mail/AdminMailCampaignNew'));
 const AdminMailCampaignAnalytics = lazy(() => import('@/pages/admin/mail/AdminMailCampaignAnalytics'));
 const AdminMailSuppressions = lazy(() => import('@/pages/admin/mail/AdminMailSuppressions'));
-
-const WHATSAPP_BULK_URL = 'https://wapp.sakshisoftware.in/';
-
-function WhatsAppBulkRedirect() {
-  useEffect(() => {
-    window.location.replace(WHATSAPP_BULK_URL);
-  }, []);
-  return (
-    <div className="p-8 font-sans text-sm text-ink-faint">
-      Redirecting to WhatsApp Bulk…
-    </div>
-  );
-}
+const AdminWhatsApp = lazy(() => import('@/pages/admin/AdminWhatsApp'));
 
 import { useAuthStore } from '@/store/authStore';
 import ContentProtection from '@/components/ContentProtection';
@@ -195,7 +183,7 @@ const App = () => {
             <Route path="auditorium" element={<AdminAuditorium />} />
             <Route path="settings" element={<AdminSettings />} />
             <Route path="login-activity" element={<AdminLoginActivity />} />
-            <Route path="communication/whatsapp" element={<WhatsAppBulkRedirect />} />
+            <Route path="communication/whatsapp" element={<AdminWhatsApp />} />
             <Route path="mail" element={<AdminMailDashboard />} />
             <Route path="mail/templates" element={<AdminMailTemplates />} />
             <Route path="mail/templates/new" element={<AdminMailTemplateEditor />} />

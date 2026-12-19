@@ -628,6 +628,46 @@ class EventPaymentTxn(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class WhatsAppContactList(Base):
+    """One admin file upload — shown as a separate contact list with timestamp."""
+
+    __tablename__ = "whatsapp_contact_list"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    title = Column(String(255), nullable=False)
+    original_filename = Column(String(255))
+    admin_id = Column(Integer)
+    contact_count = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class WhatsAppContactListEntry(Base):
+    __tablename__ = "whatsapp_contact_list_entry"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    list_id = Column(Integer, nullable=False, index=True)
+    phone = Column(String(32), nullable=False)
+    name = Column(String(255))
+    first_name = Column(String(150))
+    last_name = Column(String(150))
+    email = Column(String(255))
+
+
+class WapBlasterContactCache(Base):
+    """Contacts synced from WapBlaster sends, creates, or vendor webhooks."""
+
+    __tablename__ = "wapblaster_contact_cache"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    phone = Column(String(32), nullable=False, unique=True)
+    first_name = Column(String(150))
+    last_name = Column(String(150))
+    email = Column(String(255))
+    contact_uid = Column(String(64))
+    source = Column(String(32), nullable=False, default="send")
+    last_synced_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class WhatsAppWebhookEvent(Base):
     """Inbound WhatsApp Cloud API webhook events (messages, statuses, errors)."""
 

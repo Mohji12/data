@@ -18,8 +18,7 @@ export const ADMIN_NAV_SECTIONS: AdminNavSection[] = [
   {
     title: 'Communication',
     items: [
-      { label: 'Whatsapp', path: 'https://www.wapblaster.com/auth/login', external: true },
-      { label: 'WhatsApp Bulk', path: 'https://wapp.sakshisoftware.in/', external: true },
+      { label: 'WhatsApp', path: '/admin/communication/whatsapp' },
       { label: 'Email campaigns', path: '/admin/mail' },
     ],
   },

@@ -39,7 +39,12 @@ describe('AdminWhatsApp', () => {
           template: 'Hello users',
           default_template_name: 'hello_world',
           default_template_language: 'en',
+          wapblaster_configured: false,
+          meta_configured: true,
         });
+      }
+      if (endpoint === '/admin/whatsapp/wapblaster/status') {
+        return Promise.resolve({ configured: false });
       }
       if (endpoint.startsWith('/admin/users?')) {
         return Promise.resolve({
@@ -60,7 +65,7 @@ describe('AdminWhatsApp', () => {
     });
 
     fireEvent.click(screen.getAllByRole('checkbox')[1]);
-    fireEvent.click(screen.getByRole('button', { name: /Send via API/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Send auto/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/Result:/i)).toBeInTheDocument();

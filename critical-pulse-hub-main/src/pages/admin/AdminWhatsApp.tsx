@@ -1,9 +1,21 @@
 // WhatsApp Communication Admin Page
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/apiClient';
 import { toast } from 'sonner';
-import { Search, MessageCircle, Copy, Users, CheckCircle2, XCircle, Clock, ImagePlus, X } from 'lucide-react';
+import {
+  Search,
+  MessageCircle,
+  Copy,
+  Users,
+  CheckCircle2,
+  XCircle,
+  Clock,
+  ImagePlus,
+  X,
+  Upload,
+  FileDown,
+} from 'lucide-react';
 import { resolvePublicUploadUrl } from '@/lib/apiBase';
 
 type BatchRow = { id: number; name: string; status: string };
@@ -24,6 +36,66 @@ type UploadedWhatsAppImage = {
   public_url: string | null;
 };
 
+type ContactListRow = {
+  id: string;
+  source: string;
+  user_id?: number | null;
+  phone: string;
+  phone_display?: string;
+  name: string;
+  email?: string | null;
+  subscription?: string | null;
+  list_id?: number;
+};
+
+type UploadListMeta = {
+  id: number;
+  title: string;
+  contact_count: number;
+  created_at: string | null;
+  original_filename?: string | null;
+};
+
+function phoneKey(raw: string): string {
+  let digits = (raw || '').replace(/\D/g, '');
+  if (digits.length === 10) digits = `91${digits}`;
+  return digits;
+}
+
+const WAP_FIELD_KEYS = ['field_2', 'field_3', 'field_4', 'field_5', 'field_6', 'field_7', 'field_8'] as const;
+
+const NEWONE_FIELD_META: { key: (typeof WAP_FIELD_KEYS)[number]; label: string; placeholder: string }[] = [
+  {
+    key: 'field_2',
+    label: '{{2}} — opening detail',
+    placeholder: 'e.g. Thank you for your interest in our critical care courses.',
+  },
+  {
+    key: 'field_3',
+    label: '{{3}} — detail continued',
+    placeholder: 'e.g. We will share batch schedule and fee details shortly.',
+  },
+  { key: 'field_4', label: '{{4}}', placeholder: 'Course / batch name or enquiry topic' },
+  { key: 'field_5', label: '{{5}}', placeholder: 'Next step for the student' },
+  { key: 'field_6', label: '{{6}}', placeholder: 'Support contact or timing' },
+  { key: 'field_7', label: '{{7}}', placeholder: 'Extra note (optional line in template)' },
+  {
+    key: 'field_8',
+    label: '{{8}} — before signature',
+    placeholder: 'e.g. Visit harishcriticalcareclasses.com for more information.',
+  },
+];
+
+const NEWONE_SUGGESTED_FIELDS: Record<(typeof WAP_FIELD_KEYS)[number], string> = {
+  field_2: 'Thank you for your interest in Harish Critical Care Classes.',
+  field_3: 'We have received your enquiry and our academic team will assist you.',
+  field_4: 'Please share your preferred batch or course name if you have not already.',
+  field_5: 'You can reply on this WhatsApp number for quick support.',
+  field_6: 'Support: support@harishcriticalcareclasses.com',
+  field_7: 'We look forward to guiding your critical care learning journey.',
+  field_8: 'For course details, visit our website.',
+};
+
 export default function AdminWhatsApp() {
   const [q, setQ] = useState('');
   const [subscriptions, setSubscriptions] = useState<string[]>([]);
@@ -33,6 +105,7 @@ export default function AdminWhatsApp() {
   const [templateName, setTemplateName] = useState('');
   const [customTemplateName, setCustomTemplateName] = useState('');
   const [templateLanguage, setTemplateLanguage] = useState('en');
+  const [wapblasterLanguage, setWapblasterLanguage] = useState('en_US');
   const [templateBodyParams, setTemplateBodyParams] = useState('');
   const [autoReplyOnInbound, setAutoReplyOnInbound] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -50,7 +123,31 @@ export default function AdminWhatsApp() {
     cold_recipients?: number | null;
     warm_recipients?: number | null;
     failures: { phone: string; error?: string; status_code?: number }[];
+    successes?: {
+      phone: string;
+      provider_message_id?: string | null;
+      provider_status?: string | null;
+      provider_note?: string | null;
+    }[];
   } | null>(null);
+  const [apiProvider, setApiProvider] = useState<'wapblaster' | 'meta'>('wapblaster');
+  const [contactTab, setContactTab] = useState<
+    'students' | 'wapblaster' | 'inbound' | 'manual' | 'uploads'
+  >('students');
+  const [selectedUploadListId, setSelectedUploadListId] = useState<number | null>(null);
+  const [contactFileUploading, setContactFileUploading] = useState(false);
+  const [importingStudentsCache, setImportingStudentsCache] = useState(false);
+  const [extraRecipientKeys, setExtraRecipientKeys] = useState<Set<string>>(new Set());
+  const [extraRecipientMeta, setExtraRecipientMeta] = useState<
+    Record<string, { phone: string; name: string; user_id?: number | null; email?: string | null }>
+  >({});
+  const [wapblasterTemplate, setWapblasterTemplate] = useState('newone');
+  const [wapFields, setWapFields] = useState<Record<(typeof WAP_FIELD_KEYS)[number], string>>({
+    ...NEWONE_SUGGESTED_FIELDS,
+  });
+  const [button0, setButton0] = useState('');
+  const [headerImageUrlOverride, setHeaderImageUrlOverride] = useState('');
+  const [field1Default, setField1Default] = useState('');
   const queryClient = useQueryClient();
 
   // Fetch template from backend
@@ -68,10 +165,111 @@ export default function AdminWhatsApp() {
       if (typeof res.auto_reply_on_inbound === 'boolean') {
         setAutoReplyOnInbound(res.auto_reply_on_inbound);
       }
+      if (res.wapblaster_default_template_name) {
+        setWapblasterTemplate(res.wapblaster_default_template_name);
+      }
+      if (res.wapblaster_default_template_language) {
+        setWapblasterLanguage(res.wapblaster_default_template_language);
+      }
+      if (res.wapblaster_configured) {
+        setApiProvider('wapblaster');
+      } else if (res.meta_configured) {
+        setApiProvider('meta');
+      }
       return res;
     },
     staleTime: Infinity,
   });
+
+  const { data: wapblasterStatus } = useQuery({
+    queryKey: ['wapblasterStatus'],
+    queryFn: () => apiClient('/admin/whatsapp/wapblaster/status'),
+    enabled: apiProvider === 'wapblaster',
+    staleTime: 60_000,
+  });
+
+  const { data: uploadListsData } = useQuery({
+    queryKey: ['whatsappContactLists'],
+    queryFn: () => apiClient('/admin/whatsapp/contact-lists') as Promise<{ items: UploadListMeta[] }>,
+    staleTime: 30_000,
+  });
+  const uploadLists = uploadListsData?.items ?? [];
+
+  useEffect(() => {
+    if (contactTab !== 'uploads') return;
+    if (selectedUploadListId != null) return;
+    if (uploadLists.length > 0) {
+      setSelectedUploadListId(uploadLists[0].id);
+    }
+  }, [contactTab, selectedUploadListId, uploadLists]);
+
+  const altContactsEnabled =
+    contactTab === 'wapblaster' ||
+    contactTab === 'inbound' ||
+    (contactTab === 'uploads' && selectedUploadListId != null);
+
+  const { data: altContactData, isLoading: altContactsLoading } = useQuery({
+    queryKey: ['whatsappContacts', contactTab, selectedUploadListId, q],
+    queryFn: () => {
+      if (contactTab === 'uploads' && selectedUploadListId != null) {
+        return apiClient(
+          `/admin/whatsapp/contacts?source=upload&list_id=${selectedUploadListId}&limit=500&q=${encodeURIComponent(q.trim())}`,
+        );
+      }
+      const source = contactTab === 'wapblaster' ? 'wapblaster_sync' : 'inbound_webhook';
+      return apiClient(
+        `/admin/whatsapp/contacts?source=${source}&limit=500&q=${encodeURIComponent(q.trim())}`,
+      );
+    },
+    enabled: altContactsEnabled,
+    staleTime: 30_000,
+  });
+
+  const altContacts = (altContactData?.items || []) as ContactListRow[];
+
+  const importStudentsToWapCache = async () => {
+    setImportingStudentsCache(true);
+    try {
+      const res = (await apiClient('/admin/whatsapp/wapblaster/cache-import-students', {
+        method: 'POST',
+      })) as { imported?: number; skipped?: number };
+      toast.success(`Loaded ${res.imported ?? 0} student contacts into this list`);
+      await queryClient.invalidateQueries({ queryKey: ['whatsappContacts'] });
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Import failed');
+    } finally {
+      setImportingStudentsCache(false);
+    }
+  };
+
+  const handleContactListUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const name = file.name.toLowerCase();
+    if (!name.endsWith('.csv') && !name.endsWith('.xlsx')) {
+      toast.error('Use a CSV or XLSX file');
+      return;
+    }
+    setContactFileUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = (await apiClient('/admin/whatsapp/contact-lists/upload', {
+        method: 'POST',
+        body: fd,
+      })) as UploadListMeta & { skipped_duplicates?: number };
+      toast.success(`Saved "${res.title}" with ${res.contact_count} contacts`);
+      setContactTab('uploads');
+      setSelectedUploadListId(res.id);
+      await queryClient.invalidateQueries({ queryKey: ['whatsappContactLists'] });
+      await queryClient.invalidateQueries({ queryKey: ['whatsappContacts'] });
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Contact upload failed');
+    } finally {
+      setContactFileUploading(false);
+    }
+  };
 
   const saveTemplate = async () => {
     try {
@@ -220,25 +418,111 @@ export default function AdminWhatsApp() {
   }, [externalNumbers]);
 
   const allRecipients = useMemo(() => {
-    const fromUsers = selectedUsers.map(u => ({
+    const fromUsers = selectedUsers.map((u) => ({
       id: u.id,
       name: u.name || 'User',
       phone: u.contact_number || '',
-      isExternal: false
+      isExternal: false,
+      email: u.email || null,
     }));
     const fromExternal = parsedExternalNumbers.map((n, i) => ({
       id: -1000 - i,
       name: `External ${i + 1}`,
       phone: n,
-      isExternal: true
+      isExternal: true,
+      email: null as string | null,
     }));
-    return [...fromUsers, ...fromExternal];
-  }, [selectedUsers, parsedExternalNumbers]);
+    const fromExtra = Array.from(extraRecipientKeys).map((key, i) => {
+      const meta = extraRecipientMeta[key];
+      return {
+        id: -2000 - i,
+        name: meta?.name || 'Contact',
+        phone: meta?.phone || key,
+        isExternal: true,
+        email: meta?.email ?? null,
+        user_id: meta?.user_id ?? null,
+      };
+    });
+    const seen = new Set<string>();
+    const merged = [...fromUsers, ...fromExternal, ...fromExtra].filter((r) => {
+      const key = phoneKey(r.phone);
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    return merged;
+  }, [selectedUsers, parsedExternalNumbers, extraRecipientKeys, extraRecipientMeta]);
+
+  const toggleExtraContact = (row: ContactListRow) => {
+    const key = phoneKey(row.phone);
+    if (!key) return;
+    if (extraRecipientKeys.has(key)) {
+      setExtraRecipientKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+      setExtraRecipientMeta((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    } else {
+      setExtraRecipientKeys((prev) => new Set(prev).add(key));
+      setExtraRecipientMeta((prev) => ({
+        ...prev,
+        [key]: {
+          phone: row.phone,
+          name: row.name,
+          user_id: row.user_id,
+          email: row.email,
+        },
+      }));
+    }
+  };
 
   const bulkSendMutation = useMutation({
     mutationFn: async () => {
       if (allRecipients.length === 0) {
         throw new Error('Please select users or add external numbers');
+      }
+      if (apiProvider === 'wapblaster') {
+        if (!wapblasterTemplate.trim()) {
+          throw new Error('Select a WapBlaster template');
+        }
+        const headerUrl =
+          headerImageUrlOverride.trim() ||
+          uploadedImage?.public_url ||
+          (uploadedImage?.relative_path ? resolvePublicUploadUrl(uploadedImage.relative_path) : null);
+        if (!headerUrl) {
+          throw new Error(
+            'This template needs a header image. Upload one under “Attach image”, with API_PUBLIC_BASE_URL set on the server.',
+          );
+        }
+        const lang = (wapblasterLanguage || 'en_US').trim() || 'en_US';
+        const recipients = allRecipients.map((r) => ({
+          user_id: r.isExternal ? (r as { user_id?: number | null }).user_id ?? null : r.id,
+          name: r.name,
+          phone: r.phone,
+          first_name: r.name?.split(/\s+/)[0] || null,
+          email: (r as { email?: string | null }).email ?? null,
+        }));
+        const body: Record<string, unknown> = {
+          template_name: wapblasterTemplate.trim(),
+          template_language: lang,
+          header_image: headerUrl,
+          button_0: button0.trim() || null,
+          field_1_default: field1Default.trim() || null,
+          recipients,
+          dedupe: true,
+        };
+        for (const k of WAP_FIELD_KEYS) {
+          body[k] = wapFields[k].trim() || null;
+        }
+        return apiClient('/admin/whatsapp/wapblaster/bulk-send', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
       }
       if (sendMode === 'text' && !message.trim() && !uploadedImage) {
         throw new Error('Type a message and/or attach an image');
@@ -288,6 +572,7 @@ export default function AdminWhatsApp() {
         cold_recipients: res?.cold_recipients ?? null,
         warm_recipients: res?.warm_recipients ?? null,
         failures: Array.isArray(res?.failures) ? res.failures : [],
+        successes: Array.isArray(res?.successes) ? res.successes : [],
       });
       const cold = res?.cold_recipients;
       const warm = res?.warm_recipients;
@@ -295,6 +580,9 @@ export default function AdminWhatsApp() {
         cold != null && warm != null ? ` (${cold} first-time via template, ${warm} free text)` : '';
       toast.success(`Bulk dispatch finished. Sent ${res?.sent || 0}/${res?.total || 0}${extra}`);
       queryClient.invalidateQueries({ queryKey: ['adminUsers'] });
+      queryClient.invalidateQueries({ queryKey: ['whatsappContacts'] });
+      queryClient.invalidateQueries({ queryKey: ['whatsappContactLists'] });
+      queryClient.invalidateQueries({ queryKey: ['wapblasterStatus'] });
     },
     onError: (e: any) => {
       toast.error(e?.message || 'Bulk dispatch failed');
@@ -325,10 +613,53 @@ export default function AdminWhatsApp() {
         <div>
           <h1 className="font-display font-bold text-3xl text-slate">WhatsApp Communication</h1>
           <p className="font-mono text-[11px] text-ink-faint mt-1 uppercase tracking-wider">
-            Directly message users or copy numbers for group management
+            WapBlaster templates, contact lists, and optional Meta bulk API
           </p>
         </div>
+        <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+          <select
+            value={apiProvider}
+            onChange={(e) => setApiProvider(e.target.value as 'wapblaster' | 'meta')}
+            className="bg-chalk-warm border border-border-soft rounded-sm py-2 px-3 text-sm focus:outline-none focus:border-mint"
+          >
+            <option value="wapblaster">WapBlaster (templates)</option>
+            <option value="meta">Meta Cloud API</option>
+          </select>
+        </div>
       </div>
+
+      {apiProvider === 'wapblaster' && wapblasterStatus && (
+        <div className="rounded-sm border border-border-soft bg-chalk-warm px-4 py-3 font-mono text-[10px] text-ink-faint">
+          {wapblasterStatus.configured ? (
+            <>
+              WapBlaster API configured — template send is ready
+              {wapblasterStatus.account?.usage?.messages != null && (
+                <>
+                  {' '}
+                  · messages used{' '}
+                  {String(wapblasterStatus.account.usage.messages.used ?? '?')} /{' '}
+                  {String(wapblasterStatus.account.usage.messages.limit ?? '?')}
+                </>
+              )}
+              {(wapblasterStatus.account_unavailable || !wapblasterStatus.account) &&
+                !wapblasterStatus.error && (
+                <span className="text-ink-muted">
+                  {' '}
+                  · plan usage API not available on this host (normal for WapBlaster)
+                </span>
+              )}
+              {wapblasterStatus.error &&
+                !String(wapblasterStatus.error).toLowerCase().includes('invalid json') && (
+                <span className="text-blush ml-2">{wapblasterStatus.error}</span>
+              )}
+            </>
+          ) : (
+            <span className="text-blush">
+              WapBlaster is not configured — set WAPBLASTER_ACCESS_TOKEN and WAPBLASTER_VENDOR_UID on the API server.
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-1 space-y-6">
@@ -443,8 +774,101 @@ export default function AdminWhatsApp() {
           <div className="bg-chalk border border-border-soft rounded-sm p-6 space-y-4 shadow-sm">
             <h3 className="font-sans text-sm font-semibold text-slate flex items-center gap-2">
               <MessageCircle size={16} className="text-blush" />
-              Send via API
+              {apiProvider === 'wapblaster' ? 'Send WapBlaster template' : 'Send via API'}
             </h3>
+            {apiProvider === 'wapblaster' ? (
+              <div className="space-y-3">
+                <div>
+                  <label className="font-mono text-[10px] text-ink-faint uppercase tracking-wide">Template</label>
+                  <input
+                    value={wapblasterTemplate}
+                    onChange={(e) => setWapblasterTemplate(e.target.value)}
+                    placeholder="newone"
+                    className="mt-1 w-full bg-chalk-warm border border-border-soft rounded-sm py-2 px-3 text-sm focus:outline-none focus:border-mint"
+                  />
+                  <p className="text-[10px] text-ink-faint mt-1">
+                    Must match the approved template name in WapBlaster exactly (<strong>newone</strong>). Other
+                    templates (e.g. Sankalp) will show wrong text.
+                  </p>
+                </div>
+                <div className="rounded-sm border border-border-soft bg-chalk-warm p-3 font-sans text-[11px] text-ink-faint leading-relaxed whitespace-pre-wrap">
+                  {`Hello {{1}}  ← recipient name (automatic)\nWe appreciate your enquiry with us!\n\n{{2}}\n{{3}}\n\n{{4}}\n{{5}}\n{{6}}\n\n{{7}}\n\nThank you for the enquiry with us.\n{{8}}\n\nDr. Harish Mallapura Maheshwarappa`}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWapFields({ ...NEWONE_SUGGESTED_FIELDS })}
+                  className="text-[11px] font-semibold text-mint hover:underline"
+                >
+                  Reset {{2}}–{{8}} to suggested enquiry text
+                </button>
+                <div>
+                  <label className="font-mono text-[10px] text-ink-faint uppercase tracking-wide">Language</label>
+                  <input
+                    value={wapblasterLanguage}
+                    onChange={(e) => setWapblasterLanguage(e.target.value)}
+                    placeholder="en_US"
+                    className="mt-1 w-full bg-chalk-warm border border-border-soft rounded-sm py-2 px-3 text-sm focus:outline-none focus:border-mint"
+                  />
+                  <p className="text-[10px] text-ink-faint mt-1">
+                    Use <strong>en_US</strong> for template <strong>newone</strong> (not <code className="font-mono">en</code>
+                    ).
+                  </p>
+                </div>
+                <div>
+                  <label className="font-mono text-[10px] text-ink-faint uppercase tracking-wide">
+                    {'{{1}}'} fallback name (if contact has no name)
+                  </label>
+                  <input
+                    value={field1Default}
+                    onChange={(e) => setField1Default(e.target.value)}
+                    placeholder="Student"
+                    className="mt-1 w-full bg-chalk-warm border border-border-soft rounded-sm py-2 px-3 text-sm focus:outline-none focus:border-mint"
+                  />
+                </div>
+                <div>
+                  <label className="font-mono text-[10px] text-ink-faint uppercase tracking-wide">
+                    Header image URL (HTTPS, optional override)
+                  </label>
+                  <input
+                    value={headerImageUrlOverride}
+                    onChange={(e) => setHeaderImageUrlOverride(e.target.value)}
+                    placeholder="https://…/image.jpg (must be public; Meta fetches this)"
+                    className="mt-1 w-full bg-chalk-warm border border-border-soft rounded-sm py-2 px-3 text-sm focus:outline-none focus:border-mint"
+                  />
+                  <p className="text-[10px] text-ink-faint mt-1">
+                    Meta downloads this over HTTPS. Local uploads fail with <strong>404</strong> unless the file is on{' '}
+                    <code className="font-mono">API_PUBLIC_BASE_URL</code> — paste a hosted image URL or deploy the API
+                    and upload there.
+                  </p>
+                </div>
+                {NEWONE_FIELD_META.map(({ key, label, placeholder }) => (
+                  <div key={key}>
+                    <label className="font-mono text-[10px] text-ink-faint uppercase tracking-wide">{label}</label>
+                    <input
+                      value={wapFields[key]}
+                      onChange={(e) => setWapFields((prev) => ({ ...prev, [key]: e.target.value }))}
+                      placeholder={placeholder}
+                      className="mt-1 w-full bg-chalk-warm border border-border-soft rounded-sm py-2 px-3 text-sm focus:outline-none focus:border-mint"
+                    />
+                  </div>
+                ))}
+                <div>
+                  <label className="font-mono text-[10px] text-ink-faint uppercase tracking-wide">
+                    Website button URL suffix (button_0)
+                  </label>
+                  <input
+                    value={button0}
+                    onChange={(e) => setButton0(e.target.value)}
+                    placeholder="Optional dynamic URL part"
+                    className="mt-1 w-full bg-chalk-warm border border-border-soft rounded-sm py-2 px-3 text-sm focus:outline-none focus:border-mint"
+                  />
+                </div>
+                <p className="text-[10px] text-ink-faint">
+                  Use the image uploader above for the template header. {'{{1}}'} is each recipient&apos;s first name.
+                </p>
+              </div>
+            ) : (
+              <>
             <div className="space-y-2">
               <label className="font-mono text-[10px] text-ink-faint uppercase tracking-wide">Send mode</label>
               <select
@@ -552,26 +976,32 @@ export default function AdminWhatsApp() {
                 Free text only works if the recipient messaged your business WhatsApp number within the last 24 hours.
               </p>
             )}
+              </>
+            )}
             <button
               disabled={
                 bulkSendMutation.isPending ||
                 allRecipients.length === 0 ||
-                (sendMode === 'text'
-                  ? !message.trim() && !uploadedImage
-                  : sendMode === 'custom' || sendMode === 'auto'
+                (apiProvider === 'wapblaster'
+                  ? !wapblasterTemplate.trim()
+                  : sendMode === 'text'
                     ? !message.trim() && !uploadedImage
-                    : !templateName.trim())
+                    : sendMode === 'custom' || sendMode === 'auto'
+                      ? !message.trim() && !uploadedImage
+                      : !templateName.trim())
               }
               onClick={() => bulkSendMutation.mutate()}
               className="w-full bg-slate text-chalk rounded-sm px-4 py-2 font-sans text-[11px] font-bold hover:bg-slate-light transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {bulkSendMutation.isPending
-                ? 'Sending via API...'
-                : sendMode === 'auto'
-                  ? `Send auto (${allRecipients.length})`
-                  : sendMode === 'custom'
-                    ? `Send custom message (${allRecipients.length})`
-                    : `Send via API (${allRecipients.length})`}
+                ? 'Sending...'
+                : apiProvider === 'wapblaster'
+                  ? `Send template (${allRecipients.length})`
+                  : sendMode === 'auto'
+                    ? `Send auto (${allRecipients.length})`
+                    : sendMode === 'custom'
+                      ? `Send custom message (${allRecipients.length})`
+                      : `Send via API (${allRecipients.length})`}
             </button>
             {apiResult && (
               <div className="rounded-sm border border-border-soft bg-chalk-warm p-3 space-y-1">
@@ -581,6 +1011,24 @@ export default function AdminWhatsApp() {
                     ? ` · ${apiResult.cold_recipients} template, ${apiResult.warm_recipients} free text`
                     : ''}
                 </p>
+                {(apiResult.successes?.length ?? 0) > 0 && (
+                  <div className="max-h-28 overflow-y-auto space-y-1">
+                    {apiResult.successes!.slice(0, 5).map((s, idx) => (
+                      <p key={`${s.phone}-ok-${idx}`} className="text-[10px] text-ink-faint break-all">
+                        {s.phone}: accepted
+                        {s.provider_status ? ` (${s.provider_status})` : ''}
+                        {s.provider_message_id ? ` · id ${String(s.provider_message_id).slice(0, 24)}…` : ''}
+                        {!s.provider_message_id && (
+                          <span className="text-blush"> · no wamid — check WapBlaster logs</span>
+                        )}
+                      </p>
+                    ))}
+                    <p className="text-[10px] text-ink-muted pt-1">
+                      “Sent” means WapBlaster/Meta accepted the request. Delivery can lag; ask the user to check
+                      spam/requests and the correct WhatsApp number (+91…).
+                    </p>
+                  </div>
+                )}
                 {apiResult.failures.length > 0 && (
                   <div className="max-h-24 overflow-y-auto space-y-1">
                     {apiResult.failures.slice(0, 5).map((f, idx) => (
@@ -599,8 +1047,35 @@ export default function AdminWhatsApp() {
         </div>
 
         <div className="lg:col-span-2 space-y-6">
+          <div className="flex flex-wrap gap-2">
+            {(['students', 'uploads', 'wapblaster', 'inbound', 'manual'] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setContactTab(tab)}
+                className={`px-3 py-1.5 rounded-sm font-sans text-[11px] font-semibold border transition-colors ${
+                  contactTab === tab
+                    ? 'bg-mint text-slate border-mint'
+                    : 'bg-chalk-warm text-slate border-border-soft hover:border-mint'
+                }`}
+              >
+                {tab === 'students'
+                  ? 'Students'
+                  : tab === 'uploads'
+                    ? 'Uploaded lists'
+                    : tab === 'wapblaster'
+                      ? 'WapBlaster contacts'
+                      : tab === 'inbound'
+                        ? 'Inbound'
+                        : 'Manual paste'}
+              </button>
+            ))}
+          </div>
+
           <div className="bg-chalk border border-border-soft rounded-sm p-6 shadow-sm">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div
+              className={`grid grid-cols-1 gap-4 ${contactTab === 'students' ? 'sm:grid-cols-3' : 'sm:grid-cols-1'}`}
+            >
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" size={14} />
                 <input
@@ -611,6 +1086,7 @@ export default function AdminWhatsApp() {
                 />
               </div>
               
+              {contactTab === 'students' && (
               <div className="relative">
                 <button
                   onClick={() => setIsBatchDropdownOpen(!isBatchDropdownOpen)}
@@ -643,7 +1119,9 @@ export default function AdminWhatsApp() {
                   </>
                 )}
               </div>
+              )}
 
+              {contactTab === 'students' && (
               <select
                 value={approve}
                 onChange={(e) => setApprove(e.target.value)}
@@ -653,9 +1131,90 @@ export default function AdminWhatsApp() {
                 <option value="1">Approved</option>
                 <option value="0">Pending</option>
               </select>
+              )}
             </div>
           </div>
 
+          {contactTab === 'uploads' && (
+            <div className="bg-chalk border border-border-soft rounded-sm p-6 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-sans text-sm font-semibold text-slate flex items-center gap-2">
+                    <Upload size={16} className="text-mint" />
+                    Upload contact file
+                  </h3>
+                  <p className="text-[10px] text-ink-faint mt-1 leading-relaxed">
+                    Each upload becomes a <strong>new list</strong> titled with date and time. Use the{' '}
+                    <strong>CSV template</strong> below (Meta/WhatsApp-style): country code on every number, optional
+                    names/email, and <code className="font-mono">marketing_opt_in</code> = yes for marketing sends.
+                  </p>
+                  <ul className="text-[10px] text-ink-faint mt-2 list-disc pl-4 space-y-0.5">
+                    <li>
+                      <strong>phone_number</strong> — digits only with country code (India: 91 + 10 digits). No + or
+                      leading 0.
+                    </li>
+                    <li>
+                      <strong>first_name</strong> / <strong>last_name</strong> — used as template {'{{1}}'} (or full{' '}
+                      <strong>name</strong> column).
+                    </li>
+                    <li>
+                      <strong>marketing_opt_in</strong> — yes / no; rows with no are skipped (Meta marketing consent).
+                    </li>
+                  </ul>
+                  <a
+                    href="/whatsapp-contact-upload-template.csv"
+                    download="whatsapp-contact-upload-template.csv"
+                    className="inline-flex items-center gap-1.5 mt-2 font-sans text-[11px] font-semibold text-mint hover:underline"
+                  >
+                    <FileDown size={14} />
+                    Download CSV template
+                  </a>
+                </div>
+                <label className="inline-flex items-center justify-center gap-2 bg-slate text-chalk rounded-sm px-4 py-2 font-sans text-[11px] font-semibold cursor-pointer hover:bg-slate-light shrink-0">
+                  <Upload size={14} />
+                  {contactFileUploading ? 'Uploading…' : 'Choose file'}
+                  <input
+                    type="file"
+                    accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    className="sr-only"
+                    disabled={contactFileUploading}
+                    onChange={(ev) => void handleContactListUpload(ev)}
+                  />
+                </label>
+              </div>
+              <div className="border-t border-border-soft pt-4 space-y-2 max-h-52 overflow-y-auto">
+                {uploadLists.length === 0 ? (
+                  <p className="text-sm text-ink-muted">No uploaded lists yet.</p>
+                ) : (
+                  uploadLists.map((list) => (
+                    <button
+                      key={list.id}
+                      type="button"
+                      onClick={() => setSelectedUploadListId(list.id)}
+                      className={`w-full text-left rounded-sm border px-3 py-2 transition-colors ${
+                        selectedUploadListId === list.id
+                          ? 'border-mint bg-mint/10'
+                          : 'border-border-soft bg-chalk-warm hover:border-mint'
+                      }`}
+                    >
+                      <div className="font-sans text-sm font-semibold text-slate">{list.title}</div>
+                      <div className="font-mono text-[10px] text-ink-faint mt-0.5">
+                        {list.contact_count} contacts
+                        {list.original_filename ? ` · ${list.original_filename}` : ''}
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {contactTab === 'manual' ? (
+            <div className="bg-chalk border border-border-soft rounded-sm p-6 shadow-sm text-sm text-ink-faint">
+              Use the <strong>External Numbers</strong> panel on the left to paste phone numbers. They are included in the
+              recipient count when you send.
+            </div>
+          ) : contactTab === 'students' ? (
           <div className="bg-chalk border border-border-soft rounded-sm overflow-hidden shadow-sm flex flex-col">
             <div className="overflow-x-auto overflow-y-auto max-h-[600px]">
               <table className="w-full text-left border-collapse">
@@ -762,6 +1321,98 @@ export default function AdminWhatsApp() {
               </div>
             )}
           </div>
+          ) : contactTab === 'uploads' && selectedUploadListId == null ? (
+            <div className="bg-chalk border border-border-soft rounded-sm p-8 text-center text-ink-muted text-sm">
+              Upload a CSV or XLSX file above to create your first dated contact list.
+            </div>
+          ) : (
+          <div className="bg-chalk border border-border-soft rounded-sm overflow-hidden shadow-sm flex flex-col">
+            {contactTab === 'wapblaster' && (
+              <div className="px-4 py-3 border-b border-border-soft bg-chalk-warm text-[11px] text-ink-faint space-y-2">
+                <p>
+                  Syncing templates in WapBlaster does not push contacts here. This list is filled when you{' '}
+                  <strong>send messages</strong>, use the <strong>webhook</strong>, or import below. WapBlaster does not
+                  expose a bulk &quot;download all contacts&quot; API.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={importingStudentsCache}
+                    onClick={() => void importStudentsToWapCache()}
+                    className="bg-mint text-slate px-3 py-1.5 rounded-sm font-sans text-[11px] font-semibold hover:bg-mint-light disabled:opacity-50"
+                  >
+                    {importingStudentsCache ? 'Importing…' : 'Load all students with phone'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setContactTab('uploads')}
+                    className="bg-chalk-cool text-slate border border-border-soft px-3 py-1.5 rounded-sm font-sans text-[11px] font-semibold"
+                  >
+                    Upload CSV from WapBlaster export
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="overflow-x-auto overflow-y-auto max-h-[600px]">
+              <table className="w-full text-left border-collapse">
+                <thead className="sticky top-0 z-10">
+                  <tr className="bg-chalk-cool border-b border-border-soft">
+                    <th className="px-4 py-3 w-10 bg-chalk-cool" />
+                    <th className="px-4 py-3 font-mono text-[10px] text-slate-dark uppercase tracking-wider bg-chalk-cool">Contact</th>
+                    <th className="px-4 py-3 font-mono text-[10px] text-slate-dark uppercase tracking-wider bg-chalk-cool">Phone</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-soft">
+                  {altContactsLoading ? (
+                    <tr>
+                      <td colSpan={3} className="px-4 py-12 text-center text-ink-faint animate-pulse font-mono text-xs">
+                        Loading contacts...
+                      </td>
+                    </tr>
+                  ) : altContacts.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="px-4 py-12 text-center text-ink-muted font-sans text-sm space-y-2">
+                        <p>No contacts in this list yet.</p>
+                        {contactTab === 'wapblaster' && (
+                          <p className="text-[11px] text-ink-faint">
+                            Click <strong>Load all students with phone</strong> above, or use{' '}
+                            <strong>Uploaded lists</strong> / <strong>Students</strong> tabs.
+                          </p>
+                        )}
+                      </td>
+                    </tr>
+                  ) : (
+                    altContacts.map((row) => {
+                      const key = phoneKey(row.phone);
+                      const checked = extraRecipientKeys.has(key);
+                      return (
+                        <tr
+                          key={row.id}
+                          className={`hover:bg-chalk-warm transition-colors ${checked ? 'bg-mint/5' : ''}`}
+                          onClick={() => toggleExtraContact(row)}
+                        >
+                          <td className="px-4 py-4">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleExtraContact(row)}
+                              onClick={(e) => e.stopPropagation()}
+                              className="rounded-sm border-border-soft text-mint focus:ring-mint"
+                            />
+                          </td>
+                          <td className="px-4 py-4 font-sans text-sm font-semibold text-slate">{row.name}</td>
+                          <td className="px-4 py-4 font-mono text-[10px] text-ink-faint">
+                            {row.phone_display || row.phone}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          )}
         </div>
       </div>
 

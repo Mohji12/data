@@ -25,7 +25,6 @@ import {
   Quote,
   Building2,
   CircleHelp,
-  Send,
   Mail,
   Clock,
 } from 'lucide-react';
@@ -40,8 +39,7 @@ const navItems = [
   {
     label: 'COMMUNICATION',
     items: [
-      { label: 'Whatsapp', to: 'https://www.wapblaster.com/auth/login', icon: MessageCircle },
-      { label: 'WhatsApp Bulk', to: 'https://wapp.sakshisoftware.in/', icon: Send },
+      { label: 'WhatsApp', to: '/admin/communication/whatsapp', icon: MessageCircle },
       { label: 'Email Campaigns', to: '/admin/mail', icon: Mail },
     ],
   },

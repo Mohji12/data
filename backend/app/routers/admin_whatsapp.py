@@ -1,19 +1,35 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
 from app.admin_security import get_current_admin, require_admin_type
 from app.core.config import get_settings
-from app.core.job_queue import enqueue_whatsapp_bulk, get_job_status
+from app.core.job_queue import enqueue_wapblaster_bulk, enqueue_whatsapp_bulk, get_job_status
 from app.core.redis_client import redis_enabled
 from app.db import get_db
 from app.models import Admin, Audit, Option
 from app.services.access import get_option_value
 from app.services.uploads import save_whatsapp_image
+from app.services.wapblaster import create_contact, get_account, wapblaster_configured
+from app.services.wapblaster_bulk_dispatch import (
+    WapBlasterBulkSendPayload,
+    default_wapblaster_templates,
+    execute_wapblaster_bulk_send,
+)
+from app.services.wapblaster_contacts import (
+    import_students_into_wapblaster_cache,
+    list_whatsapp_admin_contacts,
+    upsert_wapblaster_contact_cache,
+)
+from app.services.whatsapp_contact_upload import import_contact_upload, serialize_contact_lists
 from app.services.whatsapp_bulk_dispatch import (
     BulkRecipient,
     WhatsAppBulkSendPayload,
@@ -71,6 +87,10 @@ def get_whatsapp_template(db: Session = Depends(get_db)):
         "custom_message_template_name": settings.whatsapp_custom_message_template_name,
         "custom_message_template_language": settings.whatsapp_custom_message_template_language,
         "auto_reply_on_inbound": auto_reply_enabled,
+        "wapblaster_configured": wapblaster_configured(),
+        "wapblaster_default_template_name": settings.wapblaster_default_template_name,
+        "wapblaster_default_template_language": settings.wapblaster_default_template_language,
+        "meta_configured": bool(settings.whatsapp_api_key and settings.whatsapp_phone_number_id),
     }
 
 
@@ -142,3 +162,149 @@ def whatsapp_job_status(job_id: str) -> dict:
     if status is None:
         raise HTTPException(status_code=404, detail="Job not found or Redis unavailable")
     return status
+
+
+@router.get("/wapblaster/status")
+def wapblaster_status():
+    configured = wapblaster_configured()
+    out: dict = {
+        "configured": configured,
+        "account": None,
+        "account_unavailable": False,
+        "error": None,
+    }
+    if not configured:
+        return out
+    # Optional usage/plan endpoint — often missing on WapBlaster (HTML 404); send API still works.
+    result = get_account()
+    if result.ok:
+        out["account"] = result.data
+        return out
+    if result.status_code == 401 or "invalid token" in (result.message or "").lower():
+        out["error"] = "Invalid access token — check WAPBLASTER_ACCESS_TOKEN"
+        return out
+    out["account_unavailable"] = True
+    return out
+
+
+@router.get("/wapblaster/templates")
+def wapblaster_templates():
+    return {"items": default_wapblaster_templates()}
+
+
+@router.get("/contact-lists")
+def whatsapp_contact_lists(db: Session = Depends(get_db)):
+    """All uploaded contact lists (newest first), each with timestamp title."""
+    return {"items": serialize_contact_lists(db)}
+
+
+_TEMPLATE_CSV = Path(__file__).resolve().parent.parent.parent / "templates" / "whatsapp_contact_upload_template.csv"
+
+
+@router.get("/contact-lists/template.csv")
+def whatsapp_contact_list_template_csv():
+    """Meta-aligned CSV template for contact uploads (phone + opt-in columns)."""
+    if not _TEMPLATE_CSV.is_file():
+        raise HTTPException(status_code=404, detail="Template file not found")
+    return FileResponse(
+        path=_TEMPLATE_CSV,
+        media_type="text/csv",
+        filename="whatsapp-contact-upload-template.csv",
+    )
+
+
+@router.post("/contact-lists/upload", dependencies=[Depends(require_admin_type("techadmin"))])
+async def whatsapp_contact_list_upload(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin),
+):
+    """Import CSV/XLSX; each upload creates a new dated contact list section."""
+    return import_contact_upload(db, current_admin, file)
+
+
+@router.get("/contacts")
+def whatsapp_admin_contacts(
+    source: Literal["students", "wapblaster_sync", "inbound_webhook", "upload"] = Query(...),
+    list_id: int | None = Query(None, description="Required when source=upload"),
+    q: str | None = Query(None),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    try:
+        return list_whatsapp_admin_contacts(
+            db, source=source, q=q, offset=offset, limit=limit, list_id=list_id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class WapBlasterSyncContactPayload(BaseModel):
+    user_id: int | None = None
+    phone: str
+    first_name: str | None = None
+    last_name: str | None = None
+    email: str | None = None
+
+
+@router.post("/wapblaster/cache-import-students", dependencies=[Depends(require_admin_type("techadmin"))])
+def wapblaster_cache_import_students(db: Session = Depends(get_db)):
+    """
+    WapBlaster has no public list-contacts API. This copies students with phones into the
+    local cache so they appear under WapBlaster contacts for selection and send.
+    """
+    return import_students_into_wapblaster_cache(db)
+
+
+@router.post("/wapblaster/sync-contact", dependencies=[Depends(require_admin_type("techadmin"))])
+def wapblaster_sync_contact(
+    payload: WapBlasterSyncContactPayload,
+    db: Session = Depends(get_db),
+):
+    if not wapblaster_configured():
+        raise HTTPException(status_code=503, detail="WapBlaster API is not configured")
+    result = create_contact(
+        phone_number=payload.phone,
+        first_name=payload.first_name,
+        last_name=payload.last_name,
+        email=payload.email,
+        language_code="en",
+    )
+    if not result.ok:
+        raise HTTPException(status_code=502, detail=result.message)
+    uid = None
+    if isinstance(result.data, dict):
+        uid = result.data.get("contact_uid") or result.data.get("uid")
+    row = upsert_wapblaster_contact_cache(
+        db,
+        phone=payload.phone,
+        first_name=payload.first_name,
+        last_name=payload.last_name,
+        email=payload.email,
+        contact_uid=str(uid) if uid else None,
+        source="create",
+    )
+    db.commit()
+    return {"status": "ok", "phone": row.phone, "contact_uid": row.contact_uid}
+
+
+@router.post("/wapblaster/bulk-send", dependencies=[Depends(require_admin_type("techadmin"))])
+def wapblaster_bulk_send(
+    payload: WapBlasterBulkSendPayload,
+    db: Session = Depends(get_db),
+    current_admin: Admin = Depends(get_current_admin),
+):
+    if not wapblaster_configured():
+        raise HTTPException(status_code=503, detail="WapBlaster API is not configured")
+
+    if redis_enabled():
+        job = enqueue_wapblaster_bulk(current_admin.id, payload.model_dump(mode="json"))
+        if job is not None:
+            return {
+                "status": "queued",
+                "job_id": job.id,
+                "total": len(payload.recipients),
+            }
+
+    return execute_wapblaster_bulk_send(db, current_admin, payload)

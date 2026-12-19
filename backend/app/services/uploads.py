@@ -204,6 +204,56 @@ def whatsapp_image_path(filename: str) -> Path:
     return whatsapp_image_upload_dir() / fn
 
 
+def validate_public_https_media_url(url: str) -> None:
+    """Meta/WapBlaster must fetch header media from a public HTTPS URL."""
+    from urllib import error, request
+    from urllib.parse import urlparse
+
+    raw = (url or "").strip()
+    if not raw:
+        raise HTTPException(status_code=422, detail="Header image URL is required")
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() != "https":
+        raise HTTPException(
+            status_code=422,
+            detail="Header image must use HTTPS so Meta can download it (set API_PUBLIC_BASE_URL or paste a CDN URL).",
+        )
+    req = request.Request(
+        raw,
+        method="GET",
+        headers={"Range": "bytes=0-1023", "User-Agent": "CriticalCare-WhatsApp/1.0"},
+    )
+    try:
+        with request.urlopen(req, timeout=12) as resp:
+            code = int(resp.status or 0)
+            if code >= 400:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Header image URL returned HTTP {code}. Meta cannot load this file. "
+                        f"If you run the API locally, the image must be on the same public host as API_PUBLIC_BASE_URL "
+                        f"(upload on production or use a hosted image URL). URL: {raw}"
+                    ),
+                )
+    except HTTPException:
+        raise
+    except error.HTTPError as exc:
+        if exc.code in (200, 206):
+            return
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Header image URL not reachable (HTTP {exc.code}). "
+                f"Upload the image on your production API or paste a public HTTPS image link. URL: {raw}"
+            ),
+        ) from exc
+    except error.URLError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Header image URL could not be fetched: {exc.reason or exc}. URL: {raw}",
+        ) from exc
+
+
 def whatsapp_image_public_url(filename: str) -> str:
     settings = get_settings()
     base = (settings.api_public_base_url or "").strip().rstrip("/")
