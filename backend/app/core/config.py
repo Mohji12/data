@@ -184,10 +184,14 @@ class Settings:
         self.whatsapp_contact_upload_max_rows: int = max(
             1, int(os.getenv("WHATSAPP_CONTACT_UPLOAD_MAX_ROWS", "5000"))
         )
-        # Lambda has no durable disk — prefer Cloudinary for template header images when configured.
+        # EC2/disk: keep false. Lambda/ephemeral disk: set true when Cloudinary is configured.
         self.whatsapp_header_use_cloudinary: bool = os.getenv(
-            "WHATSAPP_HEADER_USE_CLOUDINARY", "true"
+            "WHATSAPP_HEADER_USE_CLOUDINARY", "false"
         ).lower() in ("1", "true", "yes")
+        # Optional: public host for /upload/whatsapp/ when it differs from API_PUBLIC_BASE_URL (e.g. new.* admin vs api.*).
+        self.whatsapp_media_public_base_url: str = os.getenv(
+            "WHATSAPP_MEDIA_PUBLIC_BASE_URL", ""
+        ).strip().rstrip("/")
         self.whatsapp_header_cloudinary_folder: str = (
             os.getenv("WHATSAPP_HEADER_CLOUDINARY_FOLDER", "whatsapp-headers").strip().strip("/")
             or "whatsapp-headers"

@@ -143,7 +143,7 @@ async def upload_whatsapp_image(request: Request, file: UploadFile = File(...)) 
 
     relative_path = saved.relative_path or f"/upload/whatsapp/{saved.filename}"
     public_url, reachable, candidates = resolve_reachable_whatsapp_image_public_url(saved.filename, request)
-    return {
+    out: dict = {
         "filename": saved.filename,
         "relative_path": relative_path,
         "public_url": public_url,
@@ -151,6 +151,14 @@ async def upload_whatsapp_image(request: Request, file: UploadFile = File(...)) 
         "public_url_candidates": candidates,
         "storage": "disk",
     }
+    if not reachable:
+        out["hint"] = (
+            "File is on this EC2 server under backend/uploads/whatsapp/, but the public URL returned 404. "
+            "Ensure nginx proxies /upload/whatsapp/ to uvicorn on this host, or set "
+            "WHATSAPP_MEDIA_PUBLIC_BASE_URL to the HTTPS host you use in the browser (e.g. https://new.harishcriticalcareclasses.com). "
+            "Or set WHATSAPP_HEADER_USE_CLOUDINARY=true to host images on Cloudinary."
+        )
+    return out
 
 
 @router.post("/bulk-send", dependencies=[Depends(require_admin_type("techadmin"))])

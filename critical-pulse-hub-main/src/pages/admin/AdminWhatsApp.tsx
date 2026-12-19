@@ -37,6 +37,7 @@ type UploadedWhatsAppImage = {
   public_url_reachable?: boolean;
   public_url_candidates?: string[];
   storage?: 'disk' | 'cloudinary';
+  hint?: string;
 };
 
 type ContactListRow = {
@@ -321,8 +322,9 @@ export default function AdminWhatsApp() {
         );
       } else {
         toast.error(
-          'Image saved on this API server, but Meta cannot download it at the public URL (often HTTP 404). Upload from production admin or paste a hosted HTTPS link under Header image URL.',
-          { duration: 12_000 },
+          res.hint ||
+            'Image saved on this API server, but Meta cannot download it at the public URL (often HTTP 404). On EC2, fix nginx for /upload/whatsapp/ or set WHATSAPP_MEDIA_PUBLIC_BASE_URL on the server.',
+          { duration: 14_000 },
         );
       }
     } catch (err: unknown) {

@@ -339,10 +339,13 @@ def whatsapp_image_public_url_candidates(filename: str, request: Request | None 
         return []
     rel = f"/upload/whatsapp/{fn}"
     bases: list[str] = []
+    settings = get_settings()
     from_request = public_https_base_from_request(request)
     if from_request:
         bases.append(from_request.rstrip("/"))
-    settings = get_settings()
+    media_base = (settings.whatsapp_media_public_base_url or "").strip().rstrip("/")
+    if media_base.lower().startswith("https://") and media_base not in bases:
+        bases.append(media_base)
     configured = (settings.api_public_base_url or "").strip().rstrip("/")
     if configured.lower().startswith("https://") and configured not in bases:
         bases.append(configured)
@@ -376,6 +379,13 @@ def resolve_reachable_whatsapp_image_public_url(
             errors.append(f"{url} ({exc.detail})")
 
     primary = candidates[0]
+    on_disk = whatsapp_image_path(filename).is_file()
+    if on_disk:
+        logger.warning(
+            "WhatsApp header %s is on disk but no public URL responded OK (tried %s)",
+            filename,
+            candidates,
+        )
     return primary, False, candidates
 
 

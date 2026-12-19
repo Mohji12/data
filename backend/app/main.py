@@ -59,6 +59,7 @@ from app.routers.wapblaster_webhook import router as wapblaster_webhook_router
 from app.routers.admin_mail_campaigns import router as admin_mail_router
 from app.routers.mail_track import router as mail_track_router
 from app.routers.mail_zepto_webhook import router as mail_zepto_webhook_router
+from app.routers.public_uploads import router as public_uploads_router
 
 
 def _ensure_event_registration_fee_columns() -> None:
@@ -247,6 +248,7 @@ app.include_router(wapblaster_webhook_router)
 app.include_router(admin_mail_router)
 app.include_router(mail_track_router)
 app.include_router(mail_zepto_webhook_router)
+app.include_router(public_uploads_router)
 
 # Same URL shape as PHP: files saved under uploads/registration (see uploads.save_registration_document).
 registration_uploads = Path(__file__).resolve().parent.parent / "uploads" / "registration"
