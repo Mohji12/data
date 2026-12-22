@@ -23,9 +23,11 @@ def test_parse_csv_with_headers():
 def test_list_title_format():
     from datetime import datetime
 
-    title = list_title_for_upload(datetime(2026, 12, 19, 11, 30, 0))
-    assert "19 Dec 2026" in title
-    assert "11:30" in title
+    db = MagicMock()
+    db.query.return_value.scalar.return_value = 0
+    assert list_title_for_upload(db, datetime(2026, 12, 19, 11, 30, 0)) == "Upload 1"
+    db.query.return_value.scalar.return_value = 4
+    assert list_title_for_upload(db) == "Upload 5"
 
 
 def test_parse_csv_skips_opt_out():

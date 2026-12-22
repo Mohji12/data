@@ -9,6 +9,7 @@ from typing import Any, BinaryIO
 
 from fastapi import HTTPException, UploadFile
 from openpyxl import load_workbook
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -185,9 +186,11 @@ def parse_contact_upload_file(file: UploadFile) -> list[ParsedUploadRow]:
     return _parse_csv_stream(stream)
 
 
-def list_title_for_upload(now: datetime | None = None) -> str:
-    ts = now or datetime.utcnow()
-    return ts.strftime("Contact list — %d %b %Y, %H:%M UTC")
+def list_title_for_upload(db: Session, now: datetime | None = None) -> str:
+    """Each file upload becomes its own section: Upload 1, Upload 2, …"""
+    _ = now  # reserved for tests / future subtitle
+    existing = int(db.query(func.count(WhatsAppContactList.id)).scalar() or 0)
+    return f"Upload {existing + 1}"
 
 
 def import_contact_upload(
@@ -215,7 +218,7 @@ def import_contact_upload(
 
     now = datetime.utcnow()
     contact_list = WhatsAppContactList(
-        title=list_title_for_upload(now),
+        title=list_title_for_upload(db, now),
         original_filename=(file.filename or "")[:255] or None,
         admin_id=admin.id,
         contact_count=len(unique),
@@ -250,10 +253,13 @@ def import_contact_upload(
 
 def serialize_contact_lists(db: Session) -> list[dict[str, Any]]:
     rows = db.query(WhatsAppContactList).order_by(WhatsAppContactList.created_at.desc()).all()
+    ordered_asc = sorted(rows, key=lambda r: (r.created_at or datetime.min, r.id))
+    sequence_by_id = {row.id: idx + 1 for idx, row in enumerate(ordered_asc)}
     return [
         {
             "id": row.id,
             "title": row.title,
+            "upload_number": sequence_by_id.get(row.id),
             "original_filename": row.original_filename,
             "contact_count": int(row.contact_count or 0),
             "created_at": row.created_at.isoformat() if row.created_at else None,

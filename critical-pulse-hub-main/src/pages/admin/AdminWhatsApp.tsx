@@ -55,6 +55,7 @@ type ContactListRow = {
 type UploadListMeta = {
   id: number;
   title: string;
+  upload_number?: number | null;
   contact_count: number;
   created_at: string | null;
   original_filename?: string | null;
@@ -70,6 +71,16 @@ function phoneKey(raw: string): string {
   let digits = (raw || '').replace(/\D/g, '');
   if (digits.length === 10) digits = `91${digits}`;
   return digits;
+}
+
+function uploadListSectionLabel(list: UploadListMeta): string {
+  if (/^Upload \d+$/i.test((list.title || '').trim())) {
+    return list.title.trim();
+  }
+  if (list.upload_number != null) {
+    return `Upload ${list.upload_number}`;
+  }
+  return list.title || 'Upload';
 }
 
 const WAP_FIELD_KEYS = ['field_2', 'field_3', 'field_4', 'field_5', 'field_6', 'field_7', 'field_8'] as const;
@@ -205,6 +216,10 @@ export default function AdminWhatsApp() {
     staleTime: 30_000,
   });
   const uploadLists = uploadListsData?.items ?? [];
+  const selectedUploadList = useMemo(
+    () => uploadLists.find((l) => l.id === selectedUploadListId) ?? null,
+    [uploadLists, selectedUploadListId],
+  );
 
   useEffect(() => {
     if (contactTab !== 'uploads') return;
@@ -303,7 +318,7 @@ export default function AdminWhatsApp() {
         method: 'POST',
         body: fd,
       })) as UploadListMeta & { skipped_duplicates?: number };
-      toast.success(`Saved "${res.title}" with ${res.contact_count} contacts`);
+      toast.success(`Created ${res.title} with ${res.contact_count} contacts`);
       setContactTab('uploads');
       setSelectedUploadListId(res.id);
       await queryClient.invalidateQueries({ queryKey: ['whatsappContactLists'] });
@@ -1262,31 +1277,17 @@ export default function AdminWhatsApp() {
           </div>
 
           {contactTab === 'uploads' && (
-            <div className="bg-chalk border border-border-soft rounded-sm p-6 shadow-sm space-y-4">
+            <div className="bg-chalk border border-border-soft rounded-sm p-4 shadow-sm space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="font-sans text-sm font-semibold text-slate flex items-center gap-2">
                     <Upload size={16} className="text-mint" />
-                    Upload contact file
+                    New upload
                   </h3>
                   <p className="text-[10px] text-ink-faint mt-1 leading-relaxed">
-                    Each upload becomes a <strong>new list</strong> titled with date and time. Use the{' '}
-                    <strong>CSV template</strong> below (Meta/WhatsApp-style): country code on every number, optional
-                    names/email, and <code className="font-mono">marketing_opt_in</code> = yes for marketing sends.
+                    Each file creates a <strong>separate section</strong> (<strong>Upload 1</strong>,{' '}
+                    <strong>Upload 2</strong>, …) with only the contacts from that file.
                   </p>
-                  <ul className="text-[10px] text-ink-faint mt-2 list-disc pl-4 space-y-0.5">
-                    <li>
-                      <strong>phone_number</strong> — digits only with country code (India: 91 + 10 digits). No + or
-                      leading 0.
-                    </li>
-                    <li>
-                      <strong>first_name</strong> / <strong>last_name</strong> — used as template {'{{1}}'} (or full{' '}
-                      <strong>name</strong> column).
-                    </li>
-                    <li>
-                      <strong>marketing_opt_in</strong> — yes / no; rows with no are skipped (Meta marketing consent).
-                    </li>
-                  </ul>
                   <a
                     href="/whatsapp-contact-upload-template.csv"
                     download="whatsapp-contact-upload-template.csv"
@@ -1298,7 +1299,7 @@ export default function AdminWhatsApp() {
                 </div>
                 <label className="inline-flex items-center justify-center gap-2 bg-slate text-chalk rounded-sm px-4 py-2 font-sans text-[11px] font-semibold cursor-pointer hover:bg-slate-light shrink-0">
                   <Upload size={14} />
-                  {contactFileUploading ? 'Uploading…' : 'Choose file'}
+                  {contactFileUploading ? 'Uploading…' : 'Choose CSV/XLSX'}
                   <input
                     type="file"
                     accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -1307,30 +1308,6 @@ export default function AdminWhatsApp() {
                     onChange={(ev) => void handleContactListUpload(ev)}
                   />
                 </label>
-              </div>
-              <div className="border-t border-border-soft pt-4 space-y-2 max-h-52 overflow-y-auto">
-                {uploadLists.length === 0 ? (
-                  <p className="text-sm text-ink-muted">No uploaded lists yet.</p>
-                ) : (
-                  uploadLists.map((list) => (
-                    <button
-                      key={list.id}
-                      type="button"
-                      onClick={() => setSelectedUploadListId(list.id)}
-                      className={`w-full text-left rounded-sm border px-3 py-2 transition-colors ${
-                        selectedUploadListId === list.id
-                          ? 'border-mint bg-mint/10'
-                          : 'border-border-soft bg-chalk-warm hover:border-mint'
-                      }`}
-                    >
-                      <div className="font-sans text-sm font-semibold text-slate">{list.title}</div>
-                      <div className="font-mono text-[10px] text-ink-faint mt-0.5">
-                        {list.contact_count} contacts
-                        {list.original_filename ? ` · ${list.original_filename}` : ''}
-                      </div>
-                    </button>
-                  ))
-                )}
               </div>
             </div>
           )}
@@ -1609,9 +1586,142 @@ export default function AdminWhatsApp() {
               </div>
             )}
           </div>
-          ) : contactTab === 'uploads' && selectedUploadListId == null ? (
-            <div className="bg-chalk border border-border-soft rounded-sm p-8 text-center text-ink-muted text-sm">
-              Upload a CSV or XLSX file above to create your first dated contact list.
+          ) : contactTab === 'uploads' ? (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-4 bg-chalk border border-border-soft rounded-sm shadow-sm overflow-hidden flex flex-col max-h-[640px]">
+                <div className="px-4 py-3 border-b border-border-soft bg-chalk-cool">
+                  <h3 className="font-sans text-sm font-semibold text-slate">Uploaded sections</h3>
+                  <p className="text-[10px] text-ink-faint mt-0.5">One section per file upload</p>
+                </div>
+                <div className="overflow-y-auto flex-1 p-2 space-y-1">
+                  {uploadLists.length === 0 ? (
+                    <p className="text-[11px] text-ink-faint p-2">No uploads yet — choose a file above.</p>
+                  ) : (
+                    uploadLists.map((list) => (
+                      <button
+                        key={list.id}
+                        type="button"
+                        onClick={() => setSelectedUploadListId(list.id)}
+                        className={`w-full text-left rounded-sm border px-3 py-2 transition-colors ${
+                          selectedUploadListId === list.id
+                            ? 'border-mint bg-mint/10'
+                            : 'border-border-soft bg-chalk-warm hover:border-mint'
+                        }`}
+                      >
+                        <div className="font-sans text-sm font-semibold text-slate">
+                          {uploadListSectionLabel(list)}
+                        </div>
+                        <div className="font-mono text-[10px] text-ink-faint mt-0.5">
+                          {list.contact_count} contacts
+                          {list.original_filename ? ` · ${list.original_filename}` : ''}
+                        </div>
+                        {list.created_at && (
+                          <div className="font-mono text-[9px] text-ink-faint mt-0.5">
+                            {new Date(list.created_at).toLocaleString()}
+                          </div>
+                        )}
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+              <div className="lg:col-span-8 bg-chalk border border-border-soft rounded-sm overflow-hidden shadow-sm flex flex-col">
+                <div className="px-4 py-3 border-b border-border-soft bg-chalk-warm flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-sans text-sm font-semibold text-slate">
+                    {selectedUploadList
+                      ? uploadListSectionLabel(selectedUploadList)
+                      : 'Select an upload section'}
+                  </h3>
+                  {selectedUploadList && (
+                    <span className="font-mono text-[10px] text-ink-faint">
+                      {altContacts.length} shown · {altContactData?.total ?? selectedUploadList.contact_count} in this
+                      section only
+                    </span>
+                  )}
+                </div>
+                <div className="overflow-x-auto overflow-y-auto max-h-[540px]">
+                  <table className="w-full text-left border-collapse">
+                    <thead className="sticky top-0 z-10">
+                      <tr className="bg-chalk-cool border-b border-border-soft">
+                        <th className="px-4 py-3 w-10 bg-chalk-cool" />
+                        <th className="px-4 py-3 font-mono text-[10px] text-slate-dark uppercase tracking-wider bg-chalk-cool">
+                          Contact
+                        </th>
+                        <th className="px-4 py-3 font-mono text-[10px] text-slate-dark uppercase tracking-wider bg-chalk-cool">
+                          Phone
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border-soft">
+                      {selectedUploadListId == null ? (
+                        <tr>
+                          <td colSpan={3} className="px-4 py-12 text-center text-ink-muted text-sm">
+                            Choose Upload 1, Upload 2, … on the left.
+                          </td>
+                        </tr>
+                      ) : altContactsLoading ? (
+                        <tr>
+                          <td colSpan={3} className="px-4 py-12 text-center text-ink-faint animate-pulse font-mono text-xs">
+                            Loading contacts…
+                          </td>
+                        </tr>
+                      ) : altContacts.length === 0 ? (
+                        <tr>
+                          <td colSpan={3} className="px-4 py-12 text-center text-ink-muted text-sm">
+                            No contacts in this section.
+                          </td>
+                        </tr>
+                      ) : (
+                        altContacts.map((row) => {
+                          const key = phoneKey(row.phone);
+                          const checked = extraRecipientKeys.has(key);
+                          return (
+                            <tr
+                              key={row.id}
+                              className={`hover:bg-chalk-warm transition-colors ${checked ? 'bg-mint/5' : ''}`}
+                              onClick={() => toggleExtraContact(row)}
+                            >
+                              <td className="px-4 py-4">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleExtraContact(row)}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="rounded-sm border-border-soft text-mint focus:ring-mint"
+                                />
+                              </td>
+                              <td className="px-4 py-4 font-sans text-sm font-semibold text-slate">{row.name}</td>
+                              <td className="px-4 py-4 font-mono text-[10px] text-ink-faint">
+                                {row.phone_display || row.phone}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                {selectedUploadListId != null && !altContactsLoading && altContacts.length > 0 && (
+                  <div className="bg-chalk-cool p-3 flex items-center justify-between border-t border-border-soft">
+                    <span className="font-mono text-[10px] text-ink-faint uppercase">
+                      {selectedUploadList ? uploadListSectionLabel(selectedUploadList) : 'Upload'}
+                    </span>
+                    <div className="flex items-center gap-4">
+                      <span className="font-sans text-xs font-semibold text-mint">
+                        {allRecipients.length > 0 ? `${allRecipients.length} recipients selected` : 'No recipients selected'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={startBulkSend}
+                        disabled={allRecipients.length === 0}
+                        className="bg-mint text-slate px-4 py-1.5 rounded-sm font-sans text-[11px] font-bold hover:bg-mint-light transition-all shadow-sm disabled:opacity-50"
+                      >
+                        Send Bulk WhatsApp
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
           <div className="bg-chalk border border-border-soft rounded-sm overflow-hidden shadow-sm flex flex-col">
