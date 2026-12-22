@@ -60,6 +60,12 @@ type UploadListMeta = {
   original_filename?: string | null;
 };
 
+type BatchContactSummary = {
+  batch_id: number;
+  batch_name: string;
+  contact_count: number;
+};
+
 function phoneKey(raw: string): string {
   let digits = (raw || '').replace(/\D/g, '');
   if (digits.length === 10) digits = `91${digits}`;
@@ -136,8 +142,9 @@ export default function AdminWhatsApp() {
   } | null>(null);
   const [apiProvider, setApiProvider] = useState<'wapblaster' | 'meta'>('wapblaster');
   const [contactTab, setContactTab] = useState<
-    'students' | 'wapblaster' | 'inbound' | 'manual' | 'uploads'
-  >('students');
+    'batches' | 'students' | 'wapblaster' | 'inbound' | 'manual' | 'uploads'
+  >('batches');
+  const [selectedBatchName, setSelectedBatchName] = useState<string | null>(null);
   const [selectedUploadListId, setSelectedUploadListId] = useState<number | null>(null);
   const [contactFileUploading, setContactFileUploading] = useState(false);
   const [importingStudentsCache, setImportingStudentsCache] = useState(false);
@@ -206,6 +213,39 @@ export default function AdminWhatsApp() {
       setSelectedUploadListId(uploadLists[0].id);
     }
   }, [contactTab, selectedUploadListId, uploadLists]);
+
+  const { data: batchSummaryData, isLoading: batchSummaryLoading } = useQuery({
+    queryKey: ['whatsappContactBatches'],
+    queryFn: () =>
+      apiClient('/admin/whatsapp/contacts/batches') as Promise<{ items: BatchContactSummary[] }>,
+    enabled: contactTab === 'batches',
+    staleTime: 60_000,
+  });
+  const batchSummaries = batchSummaryData?.items ?? [];
+
+  useEffect(() => {
+    if (contactTab !== 'batches') return;
+    if (selectedBatchName != null) return;
+    if (batchSummaries.length > 0) {
+      setSelectedBatchName(batchSummaries[0].batch_name);
+    }
+  }, [contactTab, selectedBatchName, batchSummaries]);
+
+  const { data: batchContactData, isLoading: batchContactsLoading } = useQuery({
+    queryKey: ['whatsappBatchContacts', selectedBatchName, q, approve],
+    enabled: contactTab === 'batches' && selectedBatchName != null,
+    queryFn: () => {
+      const p = new URLSearchParams({
+        source: 'students',
+        limit: '500',
+        batch: selectedBatchName!,
+      });
+      if (q.trim()) p.set('q', q.trim());
+      if (approve !== '') p.set('approve', approve);
+      return apiClient(`/admin/whatsapp/contacts?${p.toString()}`);
+    },
+  });
+  const batchContacts = (batchContactData?.items ?? []) as ContactListRow[];
 
   const altContactsEnabled =
     contactTab === 'wapblaster' ||
@@ -482,6 +522,27 @@ export default function AdminWhatsApp() {
     });
     return merged;
   }, [selectedUsers, parsedExternalNumbers, extraRecipientKeys, extraRecipientMeta]);
+
+  const toggleBatchContactRow = (row: ContactListRow) => {
+    if (row.user_id != null) {
+      toggleUserSelection(row.user_id);
+      return;
+    }
+    toggleExtraContact(row);
+  };
+
+  const toggleAllBatchContacts = () => {
+    const ids = batchContacts.map((r) => r.user_id).filter((id): id is number => id != null);
+    if (ids.length === 0) return;
+    const allSelected = ids.every((id) => selectedUserIds.has(id));
+    const next = new Set(selectedUserIds);
+    if (allSelected) {
+      ids.forEach((id) => next.delete(id));
+    } else {
+      ids.forEach((id) => next.add(id));
+    }
+    setSelectedUserIds(next);
+  };
 
   const toggleExtraContact = (row: ContactListRow) => {
     const key = phoneKey(row.phone);
@@ -1105,7 +1166,7 @@ export default function AdminWhatsApp() {
 
         <div className="lg:col-span-2 space-y-6">
           <div className="flex flex-wrap gap-2">
-            {(['students', 'uploads', 'wapblaster', 'inbound', 'manual'] as const).map((tab) => (
+            {(['batches', 'students', 'uploads', 'wapblaster', 'inbound', 'manual'] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
@@ -1116,7 +1177,9 @@ export default function AdminWhatsApp() {
                     : 'bg-chalk-warm text-slate border-border-soft hover:border-mint'
                 }`}
               >
-                {tab === 'students'
+                {tab === 'batches'
+                  ? 'Contacts by batch'
+                  : tab === 'students'
                   ? 'Students'
                   : tab === 'uploads'
                     ? 'Uploaded lists'
@@ -1131,7 +1194,13 @@ export default function AdminWhatsApp() {
 
           <div className="bg-chalk border border-border-soft rounded-sm p-6 shadow-sm">
             <div
-              className={`grid grid-cols-1 gap-4 ${contactTab === 'students' ? 'sm:grid-cols-3' : 'sm:grid-cols-1'}`}
+              className={`grid grid-cols-1 gap-4 ${
+                contactTab === 'students'
+                  ? 'sm:grid-cols-3'
+                  : contactTab === 'batches'
+                    ? 'sm:grid-cols-2'
+                    : 'sm:grid-cols-1'
+              }`}
             >
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" size={14} />
@@ -1143,7 +1212,7 @@ export default function AdminWhatsApp() {
                 />
               </div>
               
-              {contactTab === 'students' && (
+              {(contactTab === 'students' || contactTab === 'batches') && contactTab === 'students' && (
               <div className="relative">
                 <button
                   onClick={() => setIsBatchDropdownOpen(!isBatchDropdownOpen)}
@@ -1178,7 +1247,7 @@ export default function AdminWhatsApp() {
               </div>
               )}
 
-              {contactTab === 'students' && (
+              {(contactTab === 'students' || contactTab === 'batches') && (
               <select
                 value={approve}
                 onChange={(e) => setApprove(e.target.value)}
@@ -1270,6 +1339,168 @@ export default function AdminWhatsApp() {
             <div className="bg-chalk border border-border-soft rounded-sm p-6 shadow-sm text-sm text-ink-faint">
               Use the <strong>External Numbers</strong> panel on the left to paste phone numbers. They are included in the
               recipient count when you send.
+            </div>
+          ) : contactTab === 'batches' ? (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+              <div className="lg:col-span-4 bg-chalk border border-border-soft rounded-sm shadow-sm overflow-hidden flex flex-col max-h-[640px]">
+                <div className="px-4 py-3 border-b border-border-soft bg-chalk-cool">
+                  <h3 className="font-sans text-sm font-semibold text-slate">Batches</h3>
+                  <p className="text-[10px] text-ink-faint mt-0.5">Students with a phone number on file</p>
+                </div>
+                <div className="overflow-y-auto flex-1 p-2 space-y-1">
+                  {batchSummaryLoading ? (
+                    <p className="text-[11px] text-ink-faint p-2 animate-pulse">Loading batches…</p>
+                  ) : batchSummaries.length === 0 ? (
+                    <p className="text-[11px] text-ink-faint p-2">No active batches.</p>
+                  ) : (
+                    batchSummaries.map((b) => (
+                      <button
+                        key={b.batch_id}
+                        type="button"
+                        onClick={() => setSelectedBatchName(b.batch_name)}
+                        className={`w-full text-left rounded-sm border px-3 py-2 transition-colors ${
+                          selectedBatchName === b.batch_name
+                            ? 'border-mint bg-mint/10'
+                            : 'border-border-soft bg-chalk-warm hover:border-mint'
+                        }`}
+                      >
+                        <div className="font-sans text-sm font-semibold text-slate leading-snug">{b.batch_name}</div>
+                        <div className="font-mono text-[10px] text-ink-faint mt-0.5">
+                          {b.contact_count} contact{b.contact_count === 1 ? '' : 's'}
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+              <div className="lg:col-span-8 bg-chalk border border-border-soft rounded-sm overflow-hidden shadow-sm flex flex-col">
+                <div className="px-4 py-3 border-b border-border-soft bg-chalk-warm flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-sans text-sm font-semibold text-slate">
+                    {selectedBatchName ? selectedBatchName : 'Select a batch'}
+                  </h3>
+                  {selectedBatchName && (
+                    <span className="font-mono text-[10px] text-ink-faint">
+                      {batchContacts.length} shown · {batchContactData?.total ?? 0} total
+                    </span>
+                  )}
+                </div>
+                <div className="overflow-x-auto overflow-y-auto max-h-[540px]">
+                  <table className="w-full text-left border-collapse">
+                    <thead className="sticky top-0 z-10">
+                      <tr className="bg-chalk-cool border-b border-border-soft">
+                        <th className="px-4 py-3 w-10 bg-chalk-cool">
+                          <input
+                            type="checkbox"
+                            checked={
+                              batchContacts.length > 0 &&
+                              batchContacts
+                                .filter((r) => r.user_id != null)
+                                .every((r) => selectedUserIds.has(r.user_id!))
+                            }
+                            onChange={toggleAllBatchContacts}
+                            disabled={batchContacts.length === 0}
+                            className="rounded-sm border-border-soft text-mint focus:ring-mint"
+                          />
+                        </th>
+                        <th className="px-4 py-3 font-mono text-[10px] text-slate-dark uppercase tracking-wider bg-chalk-cool">
+                          Contact
+                        </th>
+                        <th className="px-4 py-3 font-mono text-[10px] text-slate-dark uppercase tracking-wider bg-chalk-cool">
+                          Phone
+                        </th>
+                        <th className="px-4 py-3 font-mono text-[10px] text-slate-dark uppercase tracking-wider text-center bg-chalk-cool">
+                          WhatsApp
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border-soft">
+                      {!selectedBatchName ? (
+                        <tr>
+                          <td colSpan={4} className="px-4 py-12 text-center text-ink-muted text-sm">
+                            Choose a batch on the left.
+                          </td>
+                        </tr>
+                      ) : batchContactsLoading ? (
+                        <tr>
+                          <td colSpan={4} className="px-4 py-12 text-center text-ink-faint animate-pulse font-mono text-xs">
+                            Loading contacts…
+                          </td>
+                        </tr>
+                      ) : batchContacts.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="px-4 py-12 text-center text-ink-muted text-sm">
+                            No contacts with phone numbers in this batch.
+                          </td>
+                        </tr>
+                      ) : (
+                        batchContacts.map((row) => {
+                          const selected =
+                            row.user_id != null ? selectedUserIds.has(row.user_id) : extraRecipientKeys.has(phoneKey(row.phone));
+                          return (
+                            <tr
+                              key={row.id}
+                              className={`hover:bg-chalk-warm transition-colors ${selected ? 'bg-mint/5' : ''}`}
+                              onClick={() => toggleBatchContactRow(row)}
+                            >
+                              <td className="px-4 py-4">
+                                <input
+                                  type="checkbox"
+                                  checked={selected}
+                                  onChange={() => toggleBatchContactRow(row)}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="rounded-sm border-border-soft text-mint focus:ring-mint"
+                                />
+                              </td>
+                              <td className="px-4 py-4">
+                                <div className="font-sans text-sm font-semibold text-slate">{row.name}</div>
+                                {row.email && (
+                                  <div className="font-mono text-[10px] text-ink-faint truncate">{row.email}</div>
+                                )}
+                              </td>
+                              <td className="px-4 py-4 font-mono text-[10px] text-ink-faint">
+                                {row.phone_display || row.phone}
+                              </td>
+                              <td className="px-4 py-4 text-center">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openWhatsApp(row.phone_display || row.phone, row.user_id ?? undefined);
+                                  }}
+                                  className="p-2 rounded-sm text-mint border border-mint/20 hover:bg-mint/10 transition-colors"
+                                  title="Message on WhatsApp"
+                                >
+                                  <MessageCircle size={18} />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                {selectedBatchName && !batchContactsLoading && batchContacts.length > 0 && (
+                  <div className="bg-chalk-cool p-3 flex items-center justify-between border-t border-border-soft">
+                    <span className="font-mono text-[10px] text-ink-faint uppercase">
+                      Batch: {selectedBatchName}
+                    </span>
+                    <div className="flex items-center gap-4">
+                      <span className="font-sans text-xs font-semibold text-mint">
+                        {allRecipients.length > 0 ? `${allRecipients.length} recipients selected` : 'No recipients selected'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={startBulkSend}
+                        disabled={allRecipients.length === 0}
+                        className="bg-mint text-slate px-4 py-1.5 rounded-sm font-sans text-[11px] font-bold hover:bg-mint-light transition-all shadow-sm disabled:opacity-50"
+                      >
+                        Send Bulk WhatsApp
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           ) : contactTab === 'students' ? (
           <div className="bg-chalk border border-border-soft rounded-sm overflow-hidden shadow-sm flex flex-col">

@@ -27,6 +27,7 @@ from app.services.wapblaster_bulk_dispatch import (
 from app.services.wapblaster_contacts import (
     import_students_into_wapblaster_cache,
     list_whatsapp_admin_contacts,
+    list_whatsapp_contacts_batch_summary,
     upsert_wapblaster_contact_cache,
 )
 from app.services.whatsapp_contact_upload import import_contact_upload, serialize_contact_lists
@@ -265,10 +266,18 @@ async def whatsapp_contact_list_upload(
     return import_contact_upload(db, current_admin, file)
 
 
+@router.get("/contacts/batches")
+def whatsapp_contacts_batches(db: Session = Depends(get_db)):
+    """Batch list with student contact counts for WhatsApp admin."""
+    return {"items": list_whatsapp_contacts_batch_summary(db)}
+
+
 @router.get("/contacts")
 def whatsapp_admin_contacts(
     source: Literal["students", "wapblaster_sync", "inbound_webhook", "upload"] = Query(...),
     list_id: int | None = Query(None, description="Required when source=upload"),
+    batch: str | None = Query(None, description="batch_master.name when source=students"),
+    approve: str | None = Query(None, description="User.approve when source=students"),
     q: str | None = Query(None),
     offset: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
@@ -276,7 +285,14 @@ def whatsapp_admin_contacts(
 ):
     try:
         return list_whatsapp_admin_contacts(
-            db, source=source, q=q, offset=offset, limit=limit, list_id=list_id
+            db,
+            source=source,
+            q=q,
+            offset=offset,
+            limit=limit,
+            list_id=list_id,
+            batch=batch,
+            approve=approve,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

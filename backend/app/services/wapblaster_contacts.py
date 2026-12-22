@@ -7,12 +7,14 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models import (
+    BatchMaster,
     User,
     WapBlasterContactCache,
     WhatsAppContactList,
     WhatsAppContactListEntry,
     WhatsAppWebhookEvent,
 )
+from app.services.registration import apply_batch_subscription_filter_to_users
 from app.services.wapblaster import normalize_wapblaster_phone
 
 ContactSource = Literal["students", "wapblaster_sync", "inbound_webhook", "upload"]
@@ -87,6 +89,31 @@ def _display_name(first: str | None, last: str | None, fallback: str = "") -> st
     return fallback or "Contact"
 
 
+def list_whatsapp_contacts_batch_summary(db: Session) -> list[dict[str, Any]]:
+    """Active batches with count of students that have a non-empty phone (WhatsApp-eligible)."""
+    rows = (
+        db.query(BatchMaster)
+        .filter(func.coalesce(BatchMaster.status, "") == "1")
+        .order_by(BatchMaster.display_order.asc(), BatchMaster.name.asc())
+        .all()
+    )
+    items: list[dict[str, Any]] = []
+    for batch in rows:
+        name = (batch.name or "").strip()
+        if not name:
+            continue
+        query = db.query(User).filter(func.coalesce(User.contact_number, "") != "")
+        query = apply_batch_subscription_filter_to_users(query, db, [name])
+        items.append(
+            {
+                "batch_id": int(batch.id),
+                "batch_name": name,
+                "contact_count": int(query.count()),
+            }
+        )
+    return items
+
+
 def list_whatsapp_admin_contacts(
     db: Session,
     *,
@@ -95,6 +122,8 @@ def list_whatsapp_admin_contacts(
     offset: int = 0,
     limit: int = 100,
     list_id: int | None = None,
+    batch: str | None = None,
+    approve: str | None = None,
 ) -> dict[str, Any]:
     limit = max(1, min(int(limit or 100), 500))
     offset = max(0, int(offset or 0))
@@ -105,6 +134,11 @@ def list_whatsapp_admin_contacts(
 
     if source == "students":
         query = db.query(User).filter(func.coalesce(User.contact_number, "") != "")
+        batch_filter = (batch or "").strip()
+        if batch_filter:
+            query = apply_batch_subscription_filter_to_users(query, db, [batch_filter])
+        if approve is not None and str(approve).strip() != "":
+            query = query.filter(User.approve == str(approve).strip())
         if needle:
             like = f"%{needle}%"
             query = query.filter(
